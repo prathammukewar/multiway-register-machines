@@ -94,10 +94,12 @@ def subtract(shift: int = 0, nxt: _TargetSpec = None, regs: tuple[int, int] = (1
 
 
 def polynomial_creater() -> RawProgram:
-    """The paper's polynomial machine: computes ``2 * x**y + x``.
+    """The paper's polynomial machine: computes ``c * x**y + x``.
 
-    From the initial configuration ``(1, (x, x, 0, 0, y))`` the machine halts
-    with the value in register 1. The notebook's name is kept as is.
+    From the initial configuration ``(1, (c, x, 0, 0, y))`` the machine halts
+    with the value in register 1, so ``c = 2`` gives ``2 * x**y + x``. The
+    article's example starts at ``(2, 2, 0, 0, 3)`` and ends with 18. The
+    notebook's name is kept as is.
     """
     return power(0, 10) + scalar(2, 9, 13, (4, 1)) + add(12, None, (2, 1))
 

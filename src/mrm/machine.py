@@ -17,6 +17,7 @@ A configuration is `(pc, registers)` with ``pc`` 1-based.
 from __future__ import annotations
 
 import functools
+import math
 import operator
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -323,4 +324,7 @@ def complexity(instructions: Sequence[Instruction]) -> float:
         fails = max(1, len(ins.fail_pcs)) if ins.op == "dec" else successes
         means.append(Fraction(successes + fails, 2))
     product = functools.reduce(operator.mul, means, Fraction(1))
-    return float(float(product) ** (1.0 / len(means)))
+    try:
+        return float(float(product) ** (1.0 / len(means)))
+    except OverflowError:  # a huge program: take the mean of the logs instead
+        return math.exp(math.fsum(math.log(mean) for mean in means) / len(means))

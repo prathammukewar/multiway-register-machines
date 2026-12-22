@@ -119,6 +119,58 @@ def terminal_path_counts(ev: Evolution) -> dict[NodeId, int | PathCount]:
     return {n: all_counts[n] for n in ev.terminals}
 
 
+def continuations(ev: Evolution) -> dict[NodeId, int] | None:
+    """How many ways each node's path can go on until it reaches a terminal.
+
+    Terminals count the empty continuation. The sum over the initial layer is
+    the number of complete paths. ``None`` when the graph has a cycle, since
+    some counts would then be infinite.
+    """
+    succ = successor_lists(ev)
+    counts: dict[NodeId, int] = {}
+    # Components arrive in reverse topological order: successors come first.
+    for component in strongly_connected_components(list(ev.nodes), succ):
+        if _is_cyclic(component, succ):
+            return None
+        node = component[0]
+        counts[node] = sum(counts[w] for w in succ[node]) if succ[node] else 1
+    return counts
+
+
+def path_at(ev: Evolution, index: int) -> list[int]:
+    """The ``index``-th complete path, as positions in ``ev.edges``.
+
+    Complete paths (initial layer to terminal) are numbered from 0 in
+    depth-first order, following edges in discovery order, so any one of
+    millions can be named and found again without listing the others.
+    """
+    ways = continuations(ev)
+    if ways is None:
+        raise ValueError("paths through a cycle cannot be numbered")
+    outgoing: dict[NodeId, list[int]] = {n: [] for n in ev.nodes}
+    for position, edge in enumerate(ev.edges):
+        outgoing[edge.src].append(position)
+    remaining = index
+    node = None
+    for root in ev.layers[0] if ev.layers else []:
+        if 0 <= remaining < ways[root]:
+            node = root
+            break
+        remaining -= ways[root]
+    if node is None:
+        raise IndexError(f"path {index} out of range")
+    path = []
+    while outgoing[node]:
+        for position in outgoing[node]:
+            target = ev.edges[position].dst
+            if remaining < ways[target]:
+                path.append(position)
+                node = target
+                break
+            remaining -= ways[target]
+    return path
+
+
 def cycle_witness(ev: Evolution) -> list[NodeId] | None:
     """One directed cycle (as a node list) if the explored graph has any."""
     succ = successor_lists(ev)

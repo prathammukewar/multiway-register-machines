@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Grid paths",
- "description": "Walk from (0, 0) to (3, 3) by unit steps right or up. In states mode the path count to the terminal is binomial(6, 3) = 20.",
+ "description": "Walk from (0, 0) to (3, 3), one step right or one step up at a time. Register 1 counts the steps right and register 2 the steps up.",
  "n_registers": 2,
  "rules": [
   {

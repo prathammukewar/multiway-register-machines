@@ -5,7 +5,7 @@ Two versioned document types, both round-trip tested:
 * ``mrm/machine/1``: a machine, optionally with a name, description, and
   initial configuration. Rules are authoritative; when the machine came from
   WFR-style instructions those are carried alongside for display and
-  round-tripping.
+  round-tripping, and dropped on loading if the rules no longer match them.
 * ``mrm/evolution/1``: a full evolution result plus the machine, the
   parameters that produced it, derived data (terminal path counts, growth
   series), and a generator block hashing the machine so figures are
@@ -34,6 +34,7 @@ from .machine import (
     Rule,
     Update,
     instructions_from_wfr,
+    rules_from_instructions,
 )
 
 MACHINE_SCHEMA = "mrm/machine/1"
@@ -116,9 +117,12 @@ def machine_from_json(data: dict[str, Any]) -> MachineDocument:
     instructions: tuple[Instruction, ...] | None = None
     if "instructions" in data:
         instructions = instructions_from_wfr(data["instructions"])
+    rules = tuple(_rule_from_json(r) for r in data["rules"])
+    if instructions is not None and rules_from_instructions(instructions) != rules:
+        instructions = None  # the rules were edited since; the program is out of date
     machine = Machine(
         n_registers=int(data["n_registers"]),
-        rules=tuple(_rule_from_json(r) for r in data["rules"]),
+        rules=rules,
         halt_pcs=frozenset(int(pc) for pc in data.get("halt_pcs", [])),
         instructions=instructions,
     )

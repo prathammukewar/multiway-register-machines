@@ -1,8 +1,10 @@
 """The ``mrm`` command line interface.
 
-Subcommands: ``run`` (evolve a preset or machine.json), ``verify`` (the
-invariant suite, exits nonzero on failure), ``export`` (DOT, GraphML, WL, or
-evolution JSON), and ``figure`` (reproducible SVG figures).
+Subcommands: ``list`` (the machines that ship with the package), ``run``
+(evolve a preset or machine.json), ``path`` (shortest route to a state),
+``link`` (an explorer link), ``export`` (DOT, GraphML, WL, or evolution
+JSON), ``figure`` (reproducible SVG figures), ``ensemble`` (random machines),
+and ``verify`` (the invariant suite, exits nonzero on failure).
 """
 
 from __future__ import annotations
@@ -10,10 +12,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
+from difflib import get_close_matches
+from itertools import islice
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
-from .analysis import absorption
+from ._version import __version__
+from .analysis import path_frontiers
 from .causal import causal_analysis
 from .counting import PathCount, terminal_path_counts
 from .ensemble import ensemble, to_csv
@@ -22,7 +28,7 @@ from .export import to_dot, to_graphml, to_wl
 from .figures import make_figure, scatter_svg
 from .graph import shortest_edge_path
 from .machine import Config
-from .presets import available_presets, load_preset
+from .presets import BY_ID, CATALOG, GROUPS, available_presets, load_preset
 from .serialize import (
     MachineDocument,
     dumps,
@@ -31,19 +37,54 @@ from .serialize import (
     machine_from_json,
     run_document,
 )
+from .summary import headline, odds_rows, outlook
 from .verification import format_table, run_all_checks
-from .weblink import explorer_link
+from .weblink import SITE, explorer_link
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{path} is not a JSON file ({exc})") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} does not hold a machine or an evolution")
+    return data
 
 
 def _load_target(target: str) -> MachineDocument:
     if target in available_presets():
         return load_preset(target)
     path = Path(target)
-    if not path.exists():
+    if not path.is_file():
+        near = get_close_matches(target, available_presets(), n=1)
+        hint = f" Did you mean {near[0]}?" if near else ""
         raise SystemExit(
-            f"error: {target!r} is neither a preset ({', '.join(available_presets())}) nor a file"
+            f"error: {target!r} is neither a file nor a machine this package ships.{hint}"
+            " Run 'mrm list' to see them all."
         )
-    return machine_from_json(json.loads(path.read_text()))
+    return machine_from_json(_read_json(path))
+
+
+def _starting_at(doc: MachineDocument, start: str | None) -> MachineDocument:
+    """The document with its initial configuration replaced by ``pc|r1,r2``."""
+    if start is None:
+        return doc
+    config = _parse_config(start)
+    if len(config.registers) != doc.machine.n_registers:
+        raise SystemExit(
+            f"error: --start needs {doc.machine.n_registers} register values,"
+            f" got {len(config.registers)}"
+        )
+    return replace(doc, initial=config)
+
+
+def _depth(args: argparse.Namespace, fallback: int) -> int:
+    """The step cap asked for, or the depth the catalog gives this preset."""
+    if args.max_steps is not None:
+        return int(args.max_steps)
+    entry = BY_ID.get(args.target)
+    return entry.max_steps if entry else fallback
 
 
 def _truncation_banner(ev: Evolution) -> str | None:
@@ -64,7 +105,18 @@ def _summarize(ev: Evolution, analyze: bool) -> str:
     kinds = {kind: 0 for kind in TerminalKind}
     for kind in ev.terminals.values():
         kinds[kind] += 1
-    lines = [
+    steps = max(len(ev.layers) - 1, 0)
+    starts = [ev.nodes[n] for n in ev.layers[0]]
+    totals = [
+        sum(counts.values()) for counts in islice(path_frontiers(ev.machine, starts), steps + 1)
+    ]
+    odds = outlook(ev) if analyze else None
+    result = headline(ev, totals, odds)
+    lines = [result.sentence]
+    if result.note:
+        lines.append(result.note)
+    lines += [
+        "",
         f"mode={ev.mode}  nodes={len(ev.nodes)}  edges={len(ev.edges)}  layers={len(ev.layers)}",
         f"terminals: halt={kinds[TerminalKind.HALT]}"
         f" stuck={kinds[TerminalKind.STUCK]} cutoff={kinds[TerminalKind.CUTOFF]}",
@@ -72,20 +124,18 @@ def _summarize(ev: Evolution, analyze: bool) -> str:
     ]
     counts = terminal_path_counts(ev)
     if counts:
-        rendered = ", ".join(
+        rendered = [
             f"node {n} {ev.nodes[n].pc}|{ev.nodes[n].registers} -> "
             + ("infinite" if isinstance(c, PathCount) else str(c))
             for n, c in counts.items()
-        )
-        lines.append(f"paths to terminals: {rendered}")
-    if analyze:
-        result = absorption(ev)
-        lines.append(
-            f"absorption: halting probability = {result.halting_probability},"
-            f" never halting = {result.never_halting},"
-            f" unresolved = {result.unresolved},"
-            f" expected steps = {result.expected_steps}"
-        )
+        ]
+        more = f", and {len(rendered) - 8} more" if len(rendered) > 8 else ""
+        lines.append(f"paths to terminals: {', '.join(rendered[:8])}{more}")
+    if odds is not None:
+        for label, share, exact in odds_rows(odds):
+            lines.append(f"random run {label}: {exact}" + ("" if exact in "01" else f" ({share})"))
+        if odds.expected_steps is not None:
+            lines.append(f"expected steps: {odds.expected_steps}")
     banner = _truncation_banner(ev)
     if banner:
         lines.append(banner)
@@ -93,11 +143,11 @@ def _summarize(ev: Evolution, analyze: bool) -> str:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    doc = _load_target(args.target)
+    doc = _starting_at(_load_target(args.target), args.start)
     ev = run_document(
         doc,
         mode=cast(EvolutionMode, args.mode),
-        max_steps=args.max_steps,
+        max_steps=_depth(args, 100),
         max_states=args.max_states,
         max_frontier=args.max_frontier,
     )
@@ -113,6 +163,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_list(_: argparse.Namespace) -> int:
+    for group, title in GROUPS.items():
+        print(title)
+        for entry in CATALOG:
+            if entry.group == group:
+                doc = load_preset(entry.id)
+                print(f"  {entry.id:<20} {doc.name}")
+        print()
+    print("mrm run NAME evolves one, and mrm link NAME opens it in the explorer.")
+    return 0
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     checks = run_all_checks()
     print(format_table(checks, full=args.full))
@@ -120,7 +182,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
-    data = json.loads(Path(args.file).read_text())
+    data = _read_json(Path(args.file))
     schema = data.get("schema")
     if schema == "mrm/evolution/1":
         ev = evolution_from_json(data)
@@ -146,13 +208,13 @@ def _cmd_export(args: argparse.Namespace) -> int:
 
 
 def _cmd_link(args: argparse.Namespace) -> int:
-    doc = _load_target(args.target)
+    doc = _starting_at(_load_target(args.target), args.start)
     preset = args.target if args.target in available_presets() else None
     print(
         explorer_link(
             doc,
             mode=args.mode,
-            max_steps=args.max_steps,
+            max_steps=_depth(args, 60),
             max_states=args.max_states,
             max_frontier=args.max_frontier,
             preset=preset,
@@ -164,16 +226,19 @@ def _cmd_link(args: argparse.Namespace) -> int:
 
 def _parse_config(text: str) -> Config:
     pc_text, _, regs_text = text.replace(":", "|").partition("|")
-    registers = tuple(int(r) for r in regs_text.split(",") if r.strip() != "")
-    return Config(int(pc_text), registers)
+    try:
+        registers = tuple(int(r) for r in regs_text.split(",") if r.strip() != "")
+        return Config(int(pc_text), registers)
+    except ValueError:
+        raise SystemExit(f"error: write a configuration as 'pc|r1,r2', not {text!r}") from None
 
 
 def _cmd_path(args: argparse.Namespace) -> int:
-    doc = _load_target(args.target)
+    doc = _starting_at(_load_target(args.target), args.start)
     ev = run_document(
         doc,
         mode="states",
-        max_steps=args.max_steps,
+        max_steps=_depth(args, 100),
         max_states=args.max_states,
         max_frontier=args.max_frontier,
     )
@@ -246,13 +311,23 @@ def _cmd_figure(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="mrm", description="Multiway register machine explorer")
+    parser = argparse.ArgumentParser(
+        prog="mrm",
+        description="Evolve register machines that take every branch at once.",
+    )
+    parser.add_argument("--version", action="version", version=f"mrm {__version__}")
+    start_help = 'start here instead, written like "pc|r1,r2"'
+    steps_help = "steps to evolve (default: the depth that suits this machine)"
     sub = parser.add_subparsers(dest="command", required=True)
+
+    listing = sub.add_parser("list", help="show the machines that ship with the package")
+    listing.set_defaults(func=_cmd_list)
 
     run = sub.add_parser("run", help="evolve a preset or machine.json file")
     run.add_argument("target", help="preset name or path to a machine.json")
     run.add_argument("--mode", choices=["states", "tree"], default="states")
-    run.add_argument("--max-steps", type=int, default=100)
+    run.add_argument("--start", help=start_help)
+    run.add_argument("--max-steps", type=int, help=steps_help)
     run.add_argument("--max-states", type=int, default=100_000)
     run.add_argument("--max-frontier", type=int, default=20_000)
     run.add_argument("--json", help="write the evolution as JSON to this path")
@@ -282,20 +357,18 @@ def build_parser() -> argparse.ArgumentParser:
     link = sub.add_parser("link", help="print a link that reopens this machine in the explorer")
     link.add_argument("target", help="preset name or path to a machine.json")
     link.add_argument("--mode", choices=["states", "tree"], default="states")
-    link.add_argument("--max-steps", type=int, default=60)
+    link.add_argument("--start", help=start_help)
+    link.add_argument("--max-steps", type=int, help=steps_help)
     link.add_argument("--max-states", type=int, default=20_000)
     link.add_argument("--max-frontier", type=int, default=10_000)
-    link.add_argument(
-        "--base",
-        default="https://prathammukewar.github.io/multiway-register-machines/",
-        help="explorer URL to link into",
-    )
+    link.add_argument("--base", default=SITE, help="explorer URL to link into")
     link.set_defaults(func=_cmd_link)
 
     path = sub.add_parser("path", help="shortest rule path to a configuration, with causal summary")
     path.add_argument("target", help="preset name or path to a machine.json")
     path.add_argument("--to", help='target configuration, written like "pc|r1,r2"')
-    path.add_argument("--max-steps", type=int, default=100)
+    path.add_argument("--start", help=start_help)
+    path.add_argument("--max-steps", type=int, help=steps_help)
     path.add_argument("--max-states", type=int, default=100_000)
     path.add_argument("--max-frontier", type=int, default=20_000)
     path.set_defaults(func=_cmd_path)
@@ -321,6 +394,11 @@ def main(argv: list[str] | None = None) -> int:
 
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 0
+    except (OSError, ValueError, KeyError) as exc:
+        # A bad file or a bad number deserves a sentence, not a traceback.
+        message = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+        print(f"error: {message}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

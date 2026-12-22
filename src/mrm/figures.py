@@ -10,29 +10,54 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
 
 from . import builders
+from .analysis import ProbabilityTable, probability_profile
 from .counting import PathCount, path_counts
 from .ensemble import EnsembleRow, ensemble
-from .evolve import Evolution, evolve
+from .evolve import Evolution, TerminalKind, evolve
 from .layout import layered_layout
 from .machine import Config, Instruction, instructions_from_wfr, machine_from_wfr
 
-SCALE = 72.0
-NODE_RADIUS = 16.0
-MARGIN = 48.0
+INK = "#171717"
+MUTED = "#6b6b6b"
+HAIRLINE = "#d9d9d9"
+SANS = "'IBM Plex Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+MONO = "'IBM Plex Mono', Menlo, Consolas, monospace"
+# One color per rule, in order of first use; later rules share the gray.
+RULE_COLORS = (
+    "#2a78d6",
+    "#eb6834",
+    "#1baf7a",
+    "#c98500",
+    "#d55181",
+    "#008300",
+    "#4a3aa7",
+    "#e34948",
+)
+OTHER_RULES = "#8f8e88"
+
+CHAR = 7.25  # advance of the 12 px monospace face
+CHIP_HEIGHT = 26.0
+ROW = 74.0
+GAP = 26.0
+MARGIN = 30.0
+AXIS = 34.0
 
 
 def _svg_document(width: float, height: float, body: list[str], title: str | None = None) -> str:
-    label = f' role="img" aria-label="{title}"' if title else ""
+    label = f' role="img" aria-label={quoteattr(title)}' if title else ""
     head = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" '
         f'height="{height:.0f}" viewBox="0 0 {width:.0f} {height:.0f}" '
-        f'font-family="Helvetica, Arial, sans-serif"{label}>'
+        f'font-family="{SANS}"{label}>'
     )
     if title:
-        head += f"\n<title>{title}</title>"
+        head += f"\n<title>{escape(title)}</title>"
     defs = (
         '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" '
         'markerWidth="7" markerHeight="7" orient="auto-start-reverse">'
@@ -42,53 +67,404 @@ def _svg_document(width: float, height: float, body: list[str], title: str | Non
     return "\n".join([head, defs, background, *body, "</svg>"]) + "\n"
 
 
+def rule_palette(ev: Evolution) -> dict[str, str]:
+    """Rule id to color, in order of first use."""
+    colors: dict[str, str] = {}
+    for edge in ev.edges:
+        if edge.rule_id not in colors:
+            slot = len(colors)
+            colors[edge.rule_id] = RULE_COLORS[slot] if slot < len(RULE_COLORS) else OTHER_RULES
+    return colors
+
+
+Point = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class _Chip:
+    """Where a state sits and how much room its label takes."""
+
+    x: float
+    y: float
+    width: float
+
+    def side(self, direction: int) -> Point:
+        return self.x + direction * self.width / 2, self.y
+
+    @property
+    def top(self) -> Point:
+        return self.x, self.y - CHIP_HEIGHT / 2
+
+    @property
+    def bottom(self) -> Point:
+        return self.x, self.y + CHIP_HEIGHT / 2
+
+
+def _route(a: _Chip, b: _Chip, blocked: bool, lane: int) -> tuple[Point, Point, Point, Point]:
+    """Bezier points for one arrow, chosen by where the two chips sit.
+
+    Downward arrows leave the bottom and enter the top. Arrows along a row go
+    straight across to a neighbor and duck under anything in between. Arrows
+    back up swing out to the right, and loops sit beside their chip. ``lane``
+    keeps parallel arrows apart.
+    """
+    shift = 7.0 * lane
+    if a == b:
+        x, y = a.side(1)
+        return (x, y - 6), (x + 30 + shift, y - 24), (x + 30 + shift, y + 24), (x, y + 6)
+    if abs(a.y - b.y) < 1:
+        direction = 1 if b.x > a.x else -1
+        if not blocked:
+            (x1, y1), (x2, y2) = a.side(direction), b.side(-direction)
+            third = (x2 - x1) / 3
+            return (
+                (x1, y1 + shift),
+                (x1 + third, y1 + shift),
+                (x2 - third, y2 + shift),
+                (x2, y2 + shift),
+            )
+        (x1, y1), (x2, y2) = a.bottom, b.bottom
+        dip = 22 + shift
+        return (x1, y1), (x1, y1 + dip), (x2, y2 + dip), (x2, y2)
+    if b.y > a.y:
+        (x1, y1), (x2, y2) = a.bottom, b.top
+        bend = (y2 - y1) * 0.5
+        return (x1 + shift, y1), (x1 + shift, y1 + bend), (x2 + shift, y2 - bend), (x2 + shift, y2)
+    (x1, y1), (x2, y2) = a.side(1), b.side(1)
+    out = max(x1, x2) + 34 + 0.12 * abs(y1 - y2) + shift
+    return (x1, y1), (out, y1), (out, y2), (x2, y2)
+
+
+def _arrow(points: tuple[Point, Point, Point, Point], color: str) -> str:
+    """One arrow: a curve that stops where its own head begins."""
+    p0, p1, p2, (x, y) = points
+    angle = math.atan2(y - p2[1], x - p2[0])
+    ux, uy = math.cos(angle), math.sin(angle)
+    head, half = 8.0, 3.4
+    bx, by = x - ux * head, y - uy * head
+    return (
+        f'<path d="M {p0[0]:.1f} {p0[1]:.1f} C {p1[0]:.1f} {p1[1]:.1f}, '
+        f'{p2[0]:.1f} {p2[1]:.1f}, {bx:.1f} {by:.1f}" fill="none" stroke="{color}" '
+        'stroke-width="1.5"/>'
+        f'<path d="M {x:.1f} {y:.1f} L {bx - uy * half:.1f} {by + ux * half:.1f} '
+        f'L {bx + uy * half:.1f} {by - ux * half:.1f} z" fill="{color}"/>'
+    )
+
+
+class _GraphDrawing:
+    """An evolution placed on the page: chips, arrows, and step numbers."""
+
+    def __init__(self, ev: Evolution, node_text: Callable[[int], str] | None, upto: int | None):
+        self.ev = ev
+        layers = ev.layers if upto is None else ev.layers[: upto + 1]
+        self.layers = layers
+        self.shown = {n for layer in layers for n in layer}
+        self.one_pc = len({config.pc for config in ev.nodes.values()}) == 1
+        self.node_text = node_text
+        widths = {n: self._width(n) for n in self.shown}
+        pitch = max(widths.values(), default=40.0) + GAP
+        places = layered_layout(ev, x_gap=pitch, y_gap=ROW)
+        self.chips = {n: _Chip(places[n][0], places[n][1], widths[n]) for n in self.shown}
+        self.colors = rule_palette(ev)
+        self.arrows = self._arrows()
+        xs = [c.x - c.width / 2 for c in self.chips.values()]
+        xs += [c.x + c.width / 2 for c in self.chips.values()]
+        xs += [x for _, points, _ in self.arrows for x, _ in _hull(points)]
+        ys = [c.y for c in self.chips.values()]
+        ys += [y for _, points, _ in self.arrows for _, y in _hull(points)]
+        self.left, self.right = min(xs, default=0.0), max(xs, default=0.0)
+        self.top = min(ys, default=0.0) - CHIP_HEIGHT / 2
+        self.bottom = max(ys, default=0.0) + CHIP_HEIGHT / 2
+
+    def _label(self, node: int) -> tuple[str | None, str]:
+        """Badge and text. The pc is only worth a badge when it varies."""
+        if self.node_text:
+            return None, self.node_text(node)
+        config = self.ev.nodes[node]
+        registers = ", ".join(str(r) for r in config.registers)
+        return None if self.one_pc else str(config.pc), registers
+
+    def _width(self, node: int) -> float:
+        badge, text = self._label(node)
+        return max(34.0, len(text) * CHAR + 18 + (len(badge) * CHAR + 12 if badge else 0))
+
+    def _arrows(self) -> list[tuple[int, tuple[Point, Point, Point, Point], str]]:
+        place = {n: (r, i) for r, layer in enumerate(self._rows()) for i, n in enumerate(layer)}
+        layer_of = {n: t for t, layer in enumerate(self.layers) for n in layer}
+        lanes: dict[tuple[int, int], int] = {}
+        out = []
+        for edge in self.ev.edges:
+            if edge.src not in self.shown or edge.dst not in self.shown:
+                continue
+            pair = (edge.src, edge.dst)
+            lane = lanes.get(pair, 0)
+            lanes[pair] = lane + 1
+            (r1, i1), (r2, i2) = place[edge.src], place[edge.dst]
+            blocked = r1 == r2 and abs(i1 - i2) > 1
+            if r1 == r2 and (edge.dst, edge.src) in lanes:
+                lane += 1  # a pair of arrows both ways along a row
+            points = _route(self.chips[edge.src], self.chips[edge.dst], blocked, lane)
+            layer = max(layer_of[edge.src], layer_of[edge.dst])
+            out.append((layer, points, self.colors[edge.rule_id]))
+        return out
+
+    def _rows(self) -> list[list[int]]:
+        return [sorted(layer, key=lambda n: self.chips[n].x) for layer in self.layers]
+
+    def draw(self, wrap: Callable[[int, str], str] | None = None, axis: bool = True) -> list[str]:
+        """Drawing instructions, back to front. ``wrap`` may group a layer's parts."""
+        place = wrap or (lambda _layer, part: part)
+        body = []
+        if axis and len(self.layers) > 1:
+            for t, layer in enumerate(self.layers):
+                y = self.chips[layer[0]].y
+                body.append(
+                    f'<text x="{self.left - 18:.1f}" y="{y + 4:.1f}" text-anchor="end" '
+                    f'font-family="{MONO}" font-size="11" fill="{MUTED}">{t}</text>'
+                )
+        body.extend(place(layer, _arrow(points, color)) for layer, points, color in self.arrows)
+        for t, layer in enumerate(self.layers):
+            body.extend(place(t, self._chip(node)) for node in layer)
+        return body
+
+    def _chip(self, node: int) -> str:
+        chip = self.chips[node]
+        badge, text = self._label(node)
+        kind = self.ev.terminals.get(node)
+        ends = kind is not None and kind is not TerminalKind.CUTOFF
+        fill, stroke, ink = (INK, INK, "white") if ends else ("white", INK, INK)
+        dash = ' stroke-dasharray="3 2.5"' if kind is TerminalKind.CUTOFF else ""
+        x0, y0 = chip.x - chip.width / 2, chip.y - CHIP_HEIGHT / 2
+        parts = [
+            f'<rect x="{x0:.1f}" y="{y0:.1f}" width="{chip.width:.1f}" '
+            f'height="{CHIP_HEIGHT:.0f}" rx="6" fill="{fill}" stroke="{stroke}" '
+            f'stroke-width="1.1"{dash}/>'
+        ]
+        center = chip.x
+        if badge is not None:
+            room = len(badge) * CHAR + 12
+            parts.append(
+                f'<text x="{x0 + room / 2 + 2:.1f}" y="{chip.y + 4:.1f}" text-anchor="middle" '
+                f'font-family="{MONO}" font-size="12" fill="{ink}" fill-opacity="0.55">'
+                f"{escape(badge)}</text>"
+                f'<line x1="{x0 + room + 1:.1f}" y1="{y0 + 6:.1f}" x2="{x0 + room + 1:.1f}" '
+                f'y2="{y0 + CHIP_HEIGHT - 6:.1f}" stroke="{ink}" stroke-opacity="0.3"/>'
+            )
+            center += room / 2
+        parts.append(
+            f'<text x="{center:.1f}" y="{chip.y + 4:.1f}" text-anchor="middle" '
+            f'font-family="{MONO}" font-size="12" fill="{ink}">{escape(text)}</text>'
+        )
+        return "".join(parts)
+
+
+def _hull(points: tuple[Point, Point, Point, Point]) -> list[Point]:
+    """Points on the curve, for measuring how far an arrow reaches."""
+    p0, p1, p2, p3 = points
+    out = []
+    for i in range(9):
+        t = i / 8
+        a, b, c, d = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t**3
+        out.append(
+            (
+                a * p0[0] + b * p1[0] + c * p2[0] + d * p3[0],
+                a * p0[1] + b * p1[1] + c * p2[1] + d * p3[1],
+            )
+        )
+    return out
+
+
 def evolution_svg(
     ev: Evolution,
     *,
     caption: str | None = None,
     node_text: Callable[[int], str] | None = None,
+    upto: int | None = None,
 ) -> str:
-    """Render an evolution top-to-bottom with labeled state chips."""
-    positions = layered_layout(ev, x_gap=1.35, y_gap=1.0)
-    xs = [p[0] for p in positions.values()] or [0.0]
-    ys = [p[1] for p in positions.values()] or [0.0]
-    width = (max(xs) - min(xs)) * SCALE + 2 * MARGIN
-    if caption:
-        width = max(width, len(caption) * 7.5 + 2 * MARGIN)
-    dx = width / 2 - ((max(xs) + min(xs)) / 2) * SCALE
-    dy = MARGIN + (30 if caption else 0) - min(ys) * SCALE
-    height = (max(ys) - min(ys)) * SCALE + 2 * MARGIN + (30 if caption else 0)
+    """Render an evolution top to bottom, one row per step.
 
-    def at(node: int) -> tuple[float, float]:
-        x, y = positions[node]
-        return x * SCALE + dx, y * SCALE + dy
+    Arrows are colored by rule. States where a path ends are solid and states
+    a cap cut off are dashed. ``upto`` draws only the first steps.
+    """
+    drawing = _GraphDrawing(ev, node_text, upto)
+    return _framed(drawing, drawing.draw(), caption)
 
+
+def _framed(drawing: _GraphDrawing, parts: list[str], caption: str | None) -> str:
+    head = 34.0 if caption else 0.0
+    width = drawing.right - drawing.left + 2 * MARGIN + AXIS
+    dx = MARGIN + AXIS - drawing.left
+    if caption and width < len(caption) * 7.6 + 2 * MARGIN:
+        wider = len(caption) * 7.6 + 2 * MARGIN
+        dx += (wider - width) / 2
+        width = wider
+    height = drawing.bottom - drawing.top + 2 * MARGIN + head
     body = []
     if caption:
         body.append(
-            f'<text x="{width / 2:.1f}" y="24" text-anchor="middle" '
-            f'font-size="15" fill="#222">{caption}</text>'
+            f'<text x="{width / 2:.1f}" y="{MARGIN + 2:.1f}" text-anchor="middle" '
+            f'font-size="15" fill="{INK}">{escape(caption)}</text>'
         )
-    for edge in ev.edges:
-        (x1, y1), (x2, y2) = at(edge.src), at(edge.dst)
-        body.append(
-            f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" '
-            'stroke="#8f8e88" stroke-width="1.2" marker-end="url(#arrow)"/>'
-        )
-    for node, config in ev.nodes.items():
-        x, y = at(node)
-        terminal = node in ev.terminals
-        fill, stroke = ("#fcecc8", "#b97f00") if terminal else ("#cde2fb", "#2a78d6")
-        body.append(
-            f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{NODE_RADIUS:.0f}" '
-            f'fill="{fill}" stroke="{stroke}" stroke-width="1.2"/>'
-        )
-        text = node_text(node) if node_text else str(config.registers[0])
-        body.append(
-            f'<text x="{x:.1f}" y="{y + 4:.1f}" text-anchor="middle" '
-            f'font-size="11" fill="#111">{text}</text>'
-        )
+    body.append(f'<g transform="translate({dx:.1f} {MARGIN + head - drawing.top:.1f})">')
+    body.extend(parts)
+    body.append("</g>")
     return _svg_document(width, height, body, title=caption)
+
+
+def probability_plot_svg(
+    tables: Sequence[ProbabilityTable], *, caption: str | None = None, max_value: int | None = None
+) -> str:
+    """The WFR ``ProbabilityPlot``: where paths are, step by step.
+
+    One row per step. The dots show the share of paths at each instruction,
+    and square ``n`` of a register block shows the share of paths in which
+    that register is at least ``n``. Darker means more of them.
+    """
+    drawing = _RegistersDrawing(tables, max_value)
+    head = 34.0 if caption else 0.0
+    width = max(drawing.width + 2 * MARGIN, len(caption or "") * 7.6 + 2 * MARGIN)
+    body = []
+    if caption:
+        body.append(
+            f'<text x="{width / 2:.1f}" y="{MARGIN + 2:.1f}" text-anchor="middle" '
+            f'font-size="15" fill="{INK}">{escape(caption)}</text>'
+        )
+    body.append(f'<g transform="translate({MARGIN:.1f} {MARGIN + head:.1f})">')
+    body.extend(drawing.draw())
+    body.append("</g>")
+    return _svg_document(width, drawing.height + 2 * MARGIN + head, body, title=caption)
+
+
+class _RegistersDrawing:
+    """The probability plot's blocks, laid out once and drawn at any size."""
+
+    CELL = 12.0
+    BETWEEN = 26.0
+    HEAD = 36.0
+
+    def __init__(self, tables: Sequence[ProbabilityTable], max_value: int | None = None):
+        self.tables = tables
+        self.pcs = max((len(table.pc_probs) for table in tables), default=1)
+        registers = len(tables[0].register_tails) if tables else 0
+        self.tops = []
+        for j in range(registers):
+            reached = max(sum(1 for p in table.register_tails[j] if p) for table in tables)
+            self.tops.append(max(1, min(reached, max_value or reached)))
+        self.width = AXIS + self.CELL * (self.pcs + sum(self.tops)) + self.BETWEEN * registers
+        self.height = self.HEAD + self.CELL * len(tables)
+
+    def draw(self) -> list[str]:
+        cell = self.CELL
+        starts = [AXIS]
+        for wide in (self.pcs, *self.tops[:-1]) if self.tops else ():
+            starts.append(starts[-1] + wide * cell + self.BETWEEN)
+        titles = ["instruction", *(f"r{j}" for j in range(1, len(self.tops) + 1))]
+        body = [
+            f'<text x="{x:.1f}" y="10" font-size="12" fill="{INK}">{title}</text>'
+            for x, title in zip(starts, titles, strict=True)
+        ]
+        for x, wide in zip(starts, (self.pcs, *self.tops), strict=True):
+            ticks = {1, wide} | {n for n in range(5, wide - 1, 5)}
+            body.extend(
+                f'<text x="{x + (n - 0.5) * cell:.1f}" y="27" text-anchor="middle" '
+                f'font-family="{MONO}" font-size="9" fill="{MUTED}">{n}</text>'
+                for n in sorted(ticks)
+            )
+        every = 1 if len(self.tables) <= 40 else 5 if len(self.tables) <= 120 else 20
+        for row, table in enumerate(self.tables):
+            y = self.HEAD + row * cell
+            if row % every == 0:
+                body.append(
+                    f'<text x="{AXIS - 12:.1f}" y="{y + cell - 3:.1f}" text-anchor="end" '
+                    f'font-family="{MONO}" font-size="9" fill="{MUTED}">{table.depth}</text>'
+                )
+            for i, share in enumerate(table.pc_probs):
+                if share:
+                    body.append(
+                        f'<circle cx="{starts[0] + (i + 0.5) * cell:.1f}" '
+                        f'cy="{y + cell / 2:.1f}" r="{cell * 0.36:.1f}" fill="{INK}" '
+                        f'fill-opacity="{_opacity(share)}"/>'
+                    )
+            for x, wide, tail in zip(starts[1:], self.tops, table.register_tails, strict=True):
+                body.extend(
+                    f'<rect x="{x + k * cell + 0.5:.1f}" y="{y + 0.5:.1f}" '
+                    f'width="{cell - 1:.0f}" height="{cell - 1:.0f}" fill="{INK}" '
+                    f'fill-opacity="{_opacity(share)}"/>'
+                    for k, share in enumerate(tail[:wide])
+                    if share
+                )
+        return body
+
+
+def _opacity(share: Fraction) -> str:
+    return f"{max(float(share), 0.04):.2f}".rstrip("0").rstrip(".")
+
+
+def share_card_svg(
+    ev: Evolution,
+    tables: Sequence[ProbabilityTable],
+    *,
+    name: str,
+    lead: str,
+    tail: str,
+    link: str,
+    view: str = "graph",
+) -> str:
+    """A 1200 by 630 picture of one run: the result in words beside its graph.
+
+    This is what a pasted link previews and what the explorer copies as an
+    image, so it has to make sense with nothing around it.
+    """
+    width, height, column, pad = 1200.0, 630.0, 560.0, 56.0
+    if view == "registers" and tables:
+        plot = _RegistersDrawing(tables[:46])
+        parts, left, top = plot.draw(), 0.0, 0.0
+        wide, tall = plot.width, plot.height
+    else:
+        # Enough rows to read; a taller graph runs off the bottom of the card.
+        graph = _GraphDrawing(ev, None, 11)
+        parts, left, top = graph.draw(), graph.left - AXIS, graph.top
+        wide, tall = graph.right - left, graph.bottom - top
+    room = width - column - pad
+    scale = min(room / wide, (height - 2 * pad) / tall, 1.6)
+    x = column + (room - wide * scale) / 2
+    y = (height - tall * scale) / 2
+    lead_size = 72.0 if len(lead) <= 13 else 54.0 if len(lead) <= 18 else 42.0
+    lines = _wrap(tail, 25)
+    y_lead = height / 2 - 20 * (len(lines) - 1)
+    body = [
+        f'<text x="{pad:.0f}" y="{pad + 22:.0f}" font-size="24" fill="{MUTED}">'
+        f"{escape(name)}</text>",
+        f'<text x="{pad:.0f}" y="{y_lead:.0f}" font-size="{lead_size:.0f}" font-weight="600" '
+        f'letter-spacing="-1.4" fill="{INK}">{escape(lead)}</text>',
+    ]
+    body.extend(
+        f'<text x="{pad:.0f}" y="{y_lead + 52 + 42 * i:.0f}" font-size="34" '
+        f'fill="#4a4a4a">{escape(line)}</text>'
+        for i, line in enumerate(lines)
+    )
+    body.append(
+        f'<text x="{pad:.0f}" y="{height - pad:.0f}" font-family="{MONO}" font-size="17" '
+        f'fill="{MUTED}">{escape(link)}</text>'
+    )
+    body.append(
+        f'<g transform="translate({x - left * scale:.1f} {y - top * scale:.1f}) '
+        f'scale({scale:.3f})">'
+    )
+    body.extend(parts)
+    body.append("</g>")
+    return _svg_document(width, height, body, title=f"{name}: {lead} {tail}")
+
+
+def _wrap(text: str, limit: int) -> list[str]:
+    lines = [""]
+    for word in text.split():
+        candidate = f"{lines[-1]} {word}".strip()
+        if len(candidate) > limit and lines[-1]:
+            lines.append(word)
+        else:
+            lines[-1] = candidate
+    return lines
 
 
 def growth_svg(series: list[tuple[str, list[int]]], caption: str) -> str:
@@ -106,7 +482,7 @@ def growth_svg(series: list[tuple[str, list[int]]], caption: str) -> str:
 
     body = [
         f'<text x="{width / 2:.1f}" y="24" text-anchor="middle" font-size="15" '
-        f'fill="#222">{caption}</text>',
+        f'fill="{INK}">{escape(caption)}</text>',
         f'<line x1="{pad}" y1="{height - pad}" x2="{width - pad}" '
         f'y2="{height - pad}" stroke="#333"/>',
         f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{height - pad}" stroke="#333"/>',
@@ -139,13 +515,13 @@ def _figure_fibonacci_dag() -> dict[str, str]:
         suffix = "?" if isinstance(count, PathCount) else str(count)
         return f"{ev.nodes[node].registers[0]}:{suffix}"
 
-    caption = "Fibonacci recursion, states graph: value k, paths from the root"
+    caption = "Fibonacci recursion from 12: each k, and the paths that reach it"
     return {"fibonacci-dag.svg": evolution_svg(ev, caption=caption, node_text=text)}
 
 
 def _figure_grid_paths() -> dict[str, str]:
     ev = evolve(builders.grid_paths_machine(3, 3), Config(1, (0, 0)))
-    caption = "Grid paths 3 x 3: 16 states, binomial(6, 3) = 20 paths"
+    caption = "Grid paths, 3 by 3: 20 paths through 16 states"
 
     def text(node: int) -> str:
         i, j = ev.nodes[node].registers
@@ -156,14 +532,10 @@ def _figure_grid_paths() -> dict[str, str]:
 
 def _figure_collatz_multiway() -> dict[str, str]:
     machine = machine_from_wfr(builders.collatz_instructions(), 2)
-    ev = evolve(machine, Config(8, (0, 5)), max_steps=12)
-    caption = "Multiway Collatz from 5, both branches of every odometer state"
+    ev = evolve(machine, Config(8, (0, 5)), max_steps=30)
+    caption = "Collatz from 5, trying 3n + 1 and n / 2 every time"
 
-    def text(node: int) -> str:
-        config = ev.nodes[node]
-        return f"{config.registers[0]},{config.registers[1]}"
-
-    return {"collatz-multiway.svg": evolution_svg(ev, caption=caption, node_text=text)}
+    return {"collatz-multiway.svg": evolution_svg(ev, caption=caption)}
 
 
 def _figure_growth() -> dict[str, str]:
@@ -387,7 +759,7 @@ def scatter_svg(rows: Sequence[EnsembleRow], caption: str) -> str:
 
     body = [
         f'<text x="{width / 2:.1f}" y="24" text-anchor="middle" font-size="15" '
-        f'fill="#222">{caption}</text>',
+        f'fill="{INK}">{escape(caption)}</text>',
         f'<line x1="{pad}" y1="{height - pad}" x2="{width - pad}" '
         f'y2="{height - pad}" stroke="#333"/>',
         f'<line x1="{pad}" y1="{pad}" x2="{pad}" y2="{height - pad}" stroke="#333"/>',
@@ -430,44 +802,26 @@ def animated_reveal_svg(ev: Evolution, caption: str, node_text: Callable[[int], 
 
     Each layer fades in at its own moment and the whole cycle loops, which is
     the animation a printed figure cannot do. Plays anywhere the SVG renders
-    as an image, including a GitHub README.
+    as an image, including a GitHub README. Without animation support, or
+    with reduced motion asked for, it is simply the finished graph.
     """
-    static = evolution_svg(ev, caption=caption, node_text=node_text)
-    layer_of: dict[int, int] = {}
-    for index, members in enumerate(ev.layers):
-        for node in members:
-            layer_of[node] = index
-    layer_count = len(ev.layers)
-    duration = 0.9 * layer_count + 2.5
+    drawing = _GraphDrawing(ev, node_text, None)
+    count = len(ev.layers)
+    duration = 0.7 * count + 4.0
 
     rules = []
-    for index in range(layer_count):
-        start = 2.0 + index * 78.0 / max(layer_count - 1, 1)
+    for index in range(count):
+        start = 1.0 + index * 62.0 / max(count - 1, 1)
         rules.append(
             f"@keyframes reveal{index} {{ 0%, {start:.1f}% {{ opacity: 0 }} "
-            f"{start + 3.0:.1f}%, 93% {{ opacity: 1 }} 100% {{ opacity: 0 }} }}\n"
-            f".layer{index} {{ opacity: 0; animation: reveal{index} {duration:.1f}s "
-            "linear infinite; }"
+            f"{start + 3.0:.1f}%, 96% {{ opacity: 1 }} 100% {{ opacity: 0 }} }}\n"
+            f".layer{index} {{ animation: reveal{index} {duration:.1f}s linear infinite; }}"
         )
-    style = "<style>" + "\n".join(rules) + "</style>"
-
-    # Tag every node and edge with its layer class.
-    lines = static.split("\n")
-    node_ids = list(ev.nodes)
-    node_cursor = 0
-    edge_cursor = 0
-    for i, line in enumerate(lines):
-        if line.startswith("<circle"):
-            node = node_ids[node_cursor]
-            node_cursor += 1
-            lines[i] = line.replace("<circle", f'<circle class="layer{layer_of[node]}"', 1)
-        elif line.startswith("<line"):
-            edge = ev.edges[edge_cursor]
-            edge_cursor += 1
-            edge_layer = max(layer_of[edge.src], layer_of[edge.dst])
-            lines[i] = line.replace("<line", f'<line class="layer{edge_layer}"', 1)
-    lines.insert(1, style)
-    return "\n".join(lines)
+    still = "@media (prefers-reduced-motion: reduce) { g { animation: none !important; } }"
+    parts = drawing.draw(lambda layer, part: f'<g class="layer{layer}">{part}</g>')
+    text = _framed(drawing, parts, caption)
+    head, rest = text.split("\n", 1)
+    return "\n".join([head, "<style>" + "\n".join([*rules, still]) + "</style>", rest])
 
 
 def _figure_rule_diagrams() -> dict[str, str]:
@@ -494,10 +848,19 @@ def _figure_fibonacci_reveal() -> dict[str, str]:
         suffix = "?" if isinstance(count, PathCount) else str(count)
         return f"{ev.nodes[node].registers[0]}:{suffix}"
 
-    caption = "Fibonacci recursion, revealed step by step: value k, paths from the root"
+    caption = "Fibonacci recursion from 12: each k, and the paths that reach it"
     return {"fibonacci-reveal.svg": animated_reveal_svg(ev, caption, text)}
 
 
+def _figure_probability_plot() -> dict[str, str]:
+    # MRMProbPlot[simpleMRM, {1, {0, 0}}, 25] from the article.
+    machine = machine_from_wfr(builders.SIMPLE_MRM, 2)
+    tables = probability_profile(machine, Config(1, (0, 0)), 25)
+    caption = "Simple machine: where its paths are, step by step"
+    return {"probability-plot.svg": probability_plot_svg(tables, caption=caption)}
+
+
+FIGURES["probability-plot"] = _figure_probability_plot
 FIGURES["rule-diagrams"] = _figure_rule_diagrams
 FIGURES["ensemble"] = _figure_ensemble
 FIGURES["fibonacci-reveal"] = _figure_fibonacci_reveal

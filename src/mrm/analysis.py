@@ -1,7 +1,7 @@
 """Quantitative analysis of multiway evolutions.
 
-Three tools, all exact (rational arithmetic, no floating point until the
-caller asks for it) and deterministic:
+All exact (rational arithmetic, no floating point until the caller asks for
+it) and deterministic:
 
 * `absorption` treats the states graph as a Markov chain in which every
   applicable rule is taken with equal probability, and computes the exact
@@ -13,6 +13,9 @@ caller asks for it) and deterministic:
 * `probability_table` ports the WFR ``MRMProbList``: the distribution of the
   program counter and the tail distribution of each register across the
   frontier at a given depth, weighted by path multiplicity.
+  `probability_profile` gives the same tables for every depth at once and
+  carries path counts per configuration instead of listing paths, so its cost
+  follows the number of distinct configurations and not the number of paths.
 
 * `reconvergence` measures how often the two sides of a multiway branch meet
   again within a bounded number of steps. A machine whose branches always
@@ -22,12 +25,14 @@ caller asks for it) and deterministic:
 
 from __future__ import annotations
 
+import heapq
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 
 from .counting import strongly_connected_components, successor_lists
 from .evolve import Evolution, NodeId, TerminalKind
-from .machine import Config
+from .machine import Config, Machine
 
 
 @dataclass(frozen=True)
@@ -36,8 +41,8 @@ class AbsorptionResult:
 
     ``terminal_probabilities[t]`` is the probability of halting in terminal
     node ``t``. ``never_halting`` is the mass trapped in closed cycles.
-    ``unresolved`` is the mass that reached configurations the caps cut off,
-    so it is zero exactly when the evolution is complete. ``expected_steps``
+    ``unresolved`` is the mass that reached configurations or branches the
+    caps cut off, so it is zero exactly when the evolution is complete. ``expected_steps``
     is the mean number of rule applications before termination, or ``None``
     when it is not defined (some mass never halts or is unresolved).
     """
@@ -55,14 +60,16 @@ class AbsorptionResult:
 def absorption(ev: Evolution) -> AbsorptionResult:
     """Solve the uniform-branching Markov chain of an evolution exactly.
 
-    Every outgoing edge of a node (rules, with multiplicity) is taken with
-    equal probability. Terminal nodes absorb. The system is solved by
-    processing strongly connected components in topological order; acyclic
-    regions cost linear time and each cyclic component is solved by Gaussian
-    elimination over rationals, so results are exact.
+    Every applicable rule of a node (with multiplicity) is taken with equal
+    probability. Terminal nodes absorb. The system is solved by processing
+    strongly connected components in topological order; acyclic regions cost
+    linear time and each cyclic component is solved by sparse elimination
+    over rationals, so results are exact. If a cap interrupted a node halfway
+    through its branches, the share of the missing ones counts as unresolved.
     """
     succ = successor_lists(ev)
-    outdeg = {n: len(succ[n]) for n in ev.nodes}
+    missing = ev.missing_branches()
+    outdeg = {n: len(succ[n]) + missing.get(n, 0) for n in ev.nodes}
     visits: dict[NodeId, Fraction] = dict.fromkeys(ev.nodes, Fraction(0))
     inflow: dict[NodeId, Fraction] = dict.fromkeys(ev.nodes, Fraction(0))
     roots = ev.layers[0]
@@ -82,7 +89,9 @@ def absorption(ev: Evolution) -> AbsorptionResult:
                 for w in succ[v]:
                     inflow[w] += share
             continue
-        leaves = any(w not in members for m in component for w in succ[m])
+        leaves = any(m in missing for m in component) or any(
+            w not in members for m in component for w in succ[m]
+        )
         if not leaves:
             never_halting += sum((inflow[m] for m in component), Fraction(0))
             continue
@@ -101,6 +110,8 @@ def absorption(ev: Evolution) -> AbsorptionResult:
             unresolved += visits[node]
         else:
             terminal_probabilities[node] = visits[node]
+    for node, count in missing.items():
+        unresolved += visits[node] * Fraction(count, outdeg[node])
 
     expected: Fraction | None = None
     if never_halting == 0 and unresolved == 0 and not ev.truncated:
@@ -119,29 +130,60 @@ def _solve_component(
     outdeg: dict[NodeId, int],
     inflow: dict[NodeId, Fraction],
 ) -> dict[NodeId, Fraction]:
-    """Solve ``x = inflow + P_internal x`` for one open cyclic component."""
-    pos = {m: i for i, m in enumerate(component)}
-    n = len(component)
-    # Rows: x_i - sum_j P[j -> i] x_j = inflow_i
-    matrix = [[Fraction(0)] * n + [inflow[m]] for m in component]
-    for i in range(n):
-        matrix[i][i] += 1
-    for j, m in enumerate(component):
-        share = Fraction(1, outdeg[m])
-        for w in succ[m]:
-            if w in pos:
-                matrix[pos[w]][j] -= share
-    # Gaussian elimination with exact pivoting (first nonzero pivot).
-    for col in range(n):
-        pivot = next(r for r in range(col, n) if matrix[r][col] != 0)
-        matrix[col], matrix[pivot] = matrix[pivot], matrix[col]
-        inv = 1 / matrix[col][col]
-        matrix[col] = [entry * inv for entry in matrix[col]]
-        for r in range(n):
-            if r != col and matrix[r][col] != 0:
-                factor = matrix[r][col]
-                matrix[r] = [a - factor * b for a, b in zip(matrix[r], matrix[col], strict=True)]
-    return {m: matrix[i][n] for i, m in enumerate(component)}
+    """Solve ``x = inflow + P_internal x`` for one open cyclic component.
+
+    States are eliminated one at a time, cheapest first (fewest neighbors),
+    and then filled back in reverse. Evolution graphs are close to chains, so
+    the rows stay short and this is far quicker than dense elimination. The
+    component leaks mass somewhere, so no self-loop ever reaches weight one
+    and every division below is safe.
+    """
+    zero = Fraction(0)
+    # into[i][j] is the weight of x_j in the equation for x_i.
+    into: dict[NodeId, dict[NodeId, Fraction]] = {m: {} for m in component}
+    out: dict[NodeId, set[NodeId]] = {m: set() for m in component}
+    for j in component:
+        share = Fraction(1, outdeg[j])
+        for i in succ[j]:
+            if i in into:
+                into[i][j] = into[i].get(j, zero) + share
+                out[j].add(i)
+    constant = {m: inflow[m] for m in component}
+    rank = {m: i for i, m in enumerate(component)}
+
+    def cost(m: NodeId) -> int:
+        return len(into[m]) * len(out[m])
+
+    queue = [(cost(m), rank[m], m) for m in component]
+    heapq.heapify(queue)
+    eliminated: list[tuple[NodeId, Fraction, dict[NodeId, Fraction]]] = []
+    while queue:
+        listed, _, k = heapq.heappop(queue)
+        if k not in into:
+            continue
+        if listed != cost(k):  # its neighborhood changed since it was listed
+            heapq.heappush(queue, (cost(k), rank[k], k))
+            continue
+        row = into.pop(k)
+        scale = 1 / (1 - row.pop(k, zero))
+        base = constant[k] * scale
+        row = {j: weight * scale for j, weight in row.items()}
+        for j in row:
+            out[j].discard(k)
+        for i in out.pop(k):
+            if i == k:
+                continue
+            weight = into[i].pop(k)
+            constant[i] += weight * base
+            for j, value in row.items():
+                into[i][j] = into[i].get(j, zero) + weight * value
+                out[j].add(i)
+        eliminated.append((k, base, row))
+
+    solved: dict[NodeId, Fraction] = {}
+    for k, base, row in reversed(eliminated):
+        solved[k] = base + sum((w * solved[j] for j, w in row.items()), zero)
+    return {m: solved[m] for m in component}
 
 
 @dataclass(frozen=True)
@@ -169,22 +211,85 @@ def probability_table(ev: Evolution, depth: int, max_value: int = 20) -> Probabi
     """
     if ev.mode != "tree":
         raise ValueError("probability_table needs a tree-mode evolution")
+    if depth < 0:
+        raise ValueError(f"depth must be non-negative, got {depth}")
     if depth >= len(ev.layers) or not ev.layers[depth]:
         return None
-    states: list[Config] = [ev.nodes[n] for n in ev.layers[depth]]
-    total = len(states)
-    max_pc = max(state.pc for state in states)
-    pc_probs = tuple(
-        Fraction(sum(1 for s in states if s.pc == i), total) for i in range(1, max_pc + 1)
+    counts: dict[Config, int] = {}
+    for node in ev.layers[depth]:
+        counts[ev.nodes[node]] = counts.get(ev.nodes[node], 0) + 1
+    return table_from_counts(depth, counts, ev.machine.n_registers, max_value)
+
+
+def table_from_counts(
+    depth: int, counts: Mapping[Config, int], n_registers: int, max_value: int
+) -> ProbabilityTable:
+    total = sum(counts.values())
+    by_pc: dict[int, int] = {}
+    by_value: list[dict[int, int]] = [{} for _ in range(n_registers)]
+    for config, count in counts.items():
+        by_pc[config.pc] = by_pc.get(config.pc, 0) + count
+        for tally, value in zip(by_value, config.registers, strict=True):
+            capped = min(value, max_value)
+            tally[capped] = tally.get(capped, 0) + count
+    tails = []
+    for tally in by_value:
+        tail = []
+        at_least = 0
+        for k in range(max_value, 0, -1):
+            at_least += tally.get(k, 0)
+            tail.append(Fraction(at_least, total))
+        tails.append(tuple(reversed(tail)))
+    return ProbabilityTable(
+        depth=depth,
+        pc_probs=tuple(Fraction(by_pc.get(i, 0), total) for i in range(1, max(by_pc) + 1)),
+        register_tails=tuple(tails),
     )
-    tails = tuple(
-        tuple(
-            Fraction(sum(1 for s in states if s.registers[j] >= k), total)
-            for k in range(1, max_value + 1)
-        )
-        for j in range(ev.machine.n_registers)
-    )
-    return ProbabilityTable(depth=depth, pc_probs=pc_probs, register_tails=tails)
+
+
+def path_frontiers(
+    machine: Machine, initial: Config | Iterable[Config]
+) -> Iterator[dict[Config, int]]:
+    """How many paths of each length end in each configuration.
+
+    Yields, for lengths 0, 1, 2, and so on, a mapping from configuration to
+    the number of distinct rule sequences of exactly that length that arrive
+    there. This is the WFR ``Evolve`` frontier with equal entries counted
+    instead of repeated, so it reaches depths where the list itself would not
+    fit in memory. Ends when no path can continue.
+    """
+    starts = [initial] if isinstance(initial, Config) else list(initial)
+    counts: dict[Config, int] = {}
+    for config in starts:
+        counts[config] = counts.get(config, 0) + 1
+    while counts:
+        yield counts
+        following: dict[Config, int] = {}
+        for config, count in counts.items():
+            for _, successor in machine.step(config):
+                following[successor] = following.get(successor, 0) + count
+        counts = following
+
+
+def probability_profile(
+    machine: Machine,
+    initial: Config | Iterable[Config],
+    depth: int,
+    max_value: int = 10,
+) -> list[ProbabilityTable]:
+    """The WFR ``MRMProbPlot`` data: one `ProbabilityTable` per depth.
+
+    Covers depths 0 to ``depth``, or fewer if every path has ended by then.
+    Entry ``t`` equals ``probability_table(tree_evolution, t, max_value)``.
+    """
+    if depth < 0:
+        raise ValueError(f"depth must be non-negative, got {depth}")
+    tables = []
+    for t, counts in enumerate(path_frontiers(machine, initial)):
+        if t > depth:
+            break
+        tables.append(table_from_counts(t, counts, machine.n_registers, max_value))
+    return tables
 
 
 @dataclass(frozen=True)
@@ -280,7 +385,8 @@ def absorption_time_distribution(
     horizons cheap. Float results are wrapped back into fractions verbatim.
     """
     succ = successor_lists(ev)
-    outdeg = {n: len(succ[n]) for n in ev.nodes}
+    missing = ev.missing_branches()
+    outdeg = {n: len(succ[n]) + missing.get(n, 0) for n in ev.nodes}
     absorbing = {n for n, kind in ev.terminals.items() if kind is not TerminalKind.CUTOFF}
     roots = ev.layers[0] if ev.layers else []
     mass: dict[NodeId, Fraction | float]
@@ -312,6 +418,8 @@ def absorption_time_distribution(
             share = amount / outdeg[node]
             for target in succ[node]:
                 nxt[target] = nxt.get(target, zero) + share
+            if node in missing:
+                stalled = stalled + share * missing[node]
         mass = nxt
     in_flight = sum(mass.values(), zero)
     tail = stalled + in_flight

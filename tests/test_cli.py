@@ -14,7 +14,8 @@ def test_run_preset_prints_paths_and_writes_files(tmp_path, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "paths to terminals" in out and "20" in out
-    assert "expected steps = 6" in out
+    assert out.splitlines()[1] == "20 paths through 16 states"
+    assert "expected steps: 6" in out
     assert "TRUNCATED" not in out
     assert json.loads(json_out.read_text())["schema"] == "mrm/evolution/1"
     assert "digraph" in dot_out.read_text()
@@ -59,8 +60,51 @@ def test_figure_writes_svg(tmp_path, capsys):
 
 
 def test_unknown_target_is_a_clean_error():
-    with pytest.raises(SystemExit, match="neither a preset"):
-        main(["run", "no_such_preset"])
+    with pytest.raises(SystemExit, match=r"Did you mean fibonacci\?"):
+        main(["run", "fibonaci"])
+
+
+def test_list_names_every_machine(capsys):
+    from mrm.presets import available_presets
+
+    assert main(["list"]) == 0
+    out = capsys.readouterr().out
+    assert all(name in out for name in available_presets())
+
+
+def test_start_replaces_the_initial_configuration(capsys):
+    assert main(["run", "fibonacci", "--start", "1|30"]) == 0
+    assert "832,040 paths through 30 states" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="needs 1 register values, got 2"):
+        main(["run", "fibonacci", "--start", "1|3,4"])
+    with pytest.raises(SystemExit, match=r"pc\|r1,r2"):
+        main(["run", "fibonacci", "--start", "one"])
+
+
+def test_presets_run_to_the_depth_that_suits_them(capsys):
+    main(["run", "complete_graph"])
+    assert "1,024 paths after 10 steps" in capsys.readouterr().out
+    main(["run", "complete_graph", "--max-steps", "3"])
+    assert "8 paths after 3 steps" in capsys.readouterr().out
+
+
+def test_long_terminal_lists_are_cut_short(capsys):
+    main(["run", "halting"])
+    assert ", and 20 more" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (["figure", "nope", "--out", "."], "unknown figure"),
+        (["export", "README.md", "--format", "dot"], "is not a JSON file"),
+        (["export", "missing.json", "--format", "dot"], "No such file"),
+    ],
+)
+def test_mistakes_get_a_sentence_not_a_traceback(arguments, message, capsys):
+    assert main(arguments) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error: ") and message in err and "Traceback" not in err
 
 
 def test_link_prints_a_decodable_url(capsys):

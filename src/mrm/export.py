@@ -11,6 +11,11 @@ from .evolve import Evolution
 from .machine import Config
 
 
+def _quoted(text: str) -> str:
+    """A double-quoted string literal, valid in both DOT and Wolfram Language."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _label(config: Config) -> str:
     registers = ", ".join(str(r) for r in config.registers)
     return f"{config.pc} | ({registers})"
@@ -22,7 +27,7 @@ def to_dot(ev: Evolution) -> str:
     for node_id, config in ev.nodes.items():
         lines.append(f'  n{node_id} [label="{node_id}: {_label(config)}"];')
     for edge in ev.edges:
-        lines.append(f'  n{edge.src} -> n{edge.dst} [label="{edge.rule_id}"];')
+        lines.append(f"  n{edge.src} -> n{edge.dst} [label={_quoted(edge.rule_id)}];")
     lines.append("}")
     return "\n".join(lines) + "\n"
 
@@ -62,6 +67,6 @@ def to_wl(ev: Evolution) -> str:
         f"{node_id} -> {{{config.pc}, {{{', '.join(str(r) for r in config.registers)}}}}}"
         for node_id, config in ev.nodes.items()
     )
-    edges = ", ".join(f'{{{edge.src}, {edge.dst}, "{edge.rule_id}"}}' for edge in ev.edges)
+    edges = ", ".join(f"{{{edge.src}, {edge.dst}, {_quoted(edge.rule_id)}}}" for edge in ev.edges)
     layers = ", ".join("{" + ", ".join(str(n) for n in layer) + "}" for layer in ev.layers)
     return f'<|"Nodes" -> <|{nodes}|>, "Edges" -> {{{edges}}}, "Layers" -> {{{layers}}}|>\n'

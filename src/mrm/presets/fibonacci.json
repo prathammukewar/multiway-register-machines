@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Fibonacci recursion",
- "description": "F(k) -> F(k-1), F(k-2) with base cases at k = 1 and k = 2. The states graph is a line of 20 nodes, yet the number of distinct paths to the base cases is F(20) = 6765.",
+ "description": "From k, go to k − 1 or to k − 2, and stop at 1 or 2. Written out as a tree this repeats the same work thousands of times. Merged, each value of k appears once.",
  "n_registers": 1,
  "rules": [
   {

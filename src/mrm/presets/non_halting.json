@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Non-halting machine",
- "description": "One changed fail branch turns the halting machine into one that runs forever.",
+ "description": "The halting machine with one change. Instruction 6 now jumps back to instruction 1, so no branch ever ends.",
  "n_registers": 2,
  "rules": [
   {

@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
- "name": "Complete graph",
- "description": "Three increment instructions wired so the control graph is the complete graph on three program counters.",
+ "name": "Complete graph machine",
+ "description": "Three instructions, each free to jump to either of the other two. The number of paths doubles at every step.",
  "n_registers": 2,
  "rules": [
   {

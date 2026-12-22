@@ -4,25 +4,49 @@ The browser worker and the site build both call `run`, so the run that the
 build stores for a preset is the same payload the page gets from the engine
 once it has loaded. That lets the page draw a preset the moment it opens and
 swap the live engine in underneath without the picture changing.
+
+Counts travel as text. A path count can pass 2**53 within a few dozen steps,
+and JavaScript numbers would quietly round it.
 """
 
 from __future__ import annotations
 
 import json
+import random
 from typing import Any
 
-from .analysis import absorption, absorption_time_distribution
-from .counting import strongly_connected_components, successor_lists
+from .analysis import (
+    ProbabilityTable,
+    absorption_time_distribution,
+    path_frontiers,
+    table_from_counts,
+)
+from .builders import random_program
+from .counting import (
+    PathCount,
+    continuations,
+    path_at,
+    path_counts,
+    strongly_connected_components,
+    successor_lists,
+)
 from .evolve import Evolution, evolve
 from .export import to_wl
 from .figures import circle_plot_svg, rule_plot_svg
 from .graph import branchial_graph
 from .layout import layered_layout
-from .machine import complexity
-from .serialize import evolution_to_json, machine_from_json
+from .machine import Config, complexity, machine_from_wfr
+from .serialize import (
+    MachineDocument,
+    dumps,
+    evolution_to_json,
+    machine_from_json,
+    machine_to_json,
+)
+from .summary import count_text, headline, odds_rows, outlook, routes_by_step
 
-# The settings the page starts every preset with. `mrm.weblink.app_state`
-# uses the same values, and web/src/main.ts mirrors them.
+# The settings the page starts with. `mrm.weblink.app_state` uses the same
+# values, web/src/main.ts mirrors them, and the catalog overrides the depth.
 DEFAULT_PARAMS: dict[str, Any] = {
     "mode": "states",
     "max_steps": 60,
@@ -31,11 +55,14 @@ DEFAULT_PARAMS: dict[str, Any] = {
     "analyze": True,
 }
 
-# Exact rational solves blow up on large cyclic components; past these sizes
-# the page shows the evolution without the Markov-chain analysis.
-MAX_ANALYSIS_NODES = 5000
-MAX_ANALYSIS_COMPONENT = 250
+MAX_ANALYSIS_NODES = 20_000
+MAX_ANALYSIS_COMPONENT = 3000
 MAX_DIAGRAM_INSTRUCTIONS = 40
+MAX_PROFILE_ROWS = 300
+MAX_PROFILE_VALUE = 24
+MAX_PROFILE_WORK = 150_000
+SAMPLE_PATHS = 24
+MAX_SAMPLE_EDGES = 6000
 
 
 def analysis_tractable(ev: Evolution) -> bool:
@@ -74,41 +101,130 @@ def run(doc_text: str, params_text: str) -> tuple[dict[str, Any], Evolution | No
         )
     except ValueError as exc:
         return {"ok": False, "problems": [str(exc)]}, None
+    return payload_for(ev, analyze=bool(params.get("analyze"))), ev
 
+
+def payload_for(ev: Evolution, *, analyze: bool = True) -> dict[str, Any]:
+    """Everything the page shows about one evolution."""
+    document = evolution_to_json(ev)
+    counts = path_counts(ev)
+    document["path_counts"] = {str(n): _count(counts[n]) for n in ev.terminals}
     payload: dict[str, Any] = {
         "ok": True,
-        "evolution": evolution_to_json(ev),
+        "evolution": document,
         "layout": {str(node): [x, y] for node, (x, y) in layered_layout(ev).items()},
+        "paths": {str(node): _count(count) for node, count in counts.items()},
+        "samples": _sample_paths(ev),
     }
-    if params.get("analyze") and analysis_tractable(ev):
+    totals, payload["profile"] = _profile(ev)
+    payload["routes"] = [count_text(total, "path") for total in routes_by_step(ev, totals)]
+
+    odds = None
+    if analyze and analysis_tractable(ev):
         try:
-            result = absorption(ev)
-            payload["absorption"] = {
-                "terminals": {
-                    str(node): str(p) for node, p in result.terminal_probabilities.items()
-                },
-                "halting": str(result.halting_probability),
-                "never_halting": str(result.never_halting),
-                "unresolved": str(result.unresolved),
-                "expected_steps": None
-                if result.expected_steps is None
-                else str(result.expected_steps),
-            }
-            horizon = min(4 * len(ev.layers) + 12, 300)
+            odds = outlook(ev)
+            payload["odds"] = [
+                {"label": label, "share": share, "exact": exact if len(exact) <= 48 else None}
+                for label, share, exact in odds_rows(odds)
+            ]
+            expected = odds.expected_steps
+            if expected is not None:
+                payload["expected_steps"] = {
+                    "value": f"{float(expected):,.2f}".rstrip("0").rstrip("."),
+                    "exact": str(expected) if len(str(expected)) <= 48 else None,
+                }
+            # Without a loop every path ends within as many steps as there are
+            # states, so nothing needs cutting off.
+            horizon = 300 if continuations(ev) is None else len(ev.nodes)
+            if odds.within is not None:
+                horizon = odds.within
             times = absorption_time_distribution(ev, horizon, exact=False)
-            payload["absorption_times"] = {
-                "probabilities": [float(p) for p in times.probabilities],
-                "tail": float(times.tail),
-            }
+            payload["stopping_times"] = [round(float(p), 6) for p in times.probabilities]
         except Exception as exc:  # the analysis is optional and must never sink a run
-            payload["absorption_error"] = str(exc)
-    instructions = doc.machine.instructions
+            payload["analysis_error"] = str(exc)
+    result = headline(ev, totals, odds)
+    payload["headline"] = {"lead": result.lead, "tail": result.tail, "note": result.note}
+
+    instructions = ev.machine.instructions
     if instructions is not None:
-        payload["complexity"] = complexity(instructions)
+        payload["complexity"] = f"{complexity(instructions):.4f}"
         if len(instructions) <= MAX_DIAGRAM_INSTRUCTIONS:
-            payload["rule_plot"] = rule_plot_svg(instructions, doc.machine.n_registers)
-            payload["circle_plot"] = circle_plot_svg(instructions, doc.machine.n_registers)
-    return payload, ev
+            payload["rule_plot"] = rule_plot_svg(instructions, ev.machine.n_registers)
+            payload["circle_plot"] = circle_plot_svg(instructions, ev.machine.n_registers)
+    return payload
+
+
+def _count(count: int | PathCount) -> str:
+    return "endless" if isinstance(count, PathCount) else count_text(count)
+
+
+def _profile(ev: Evolution) -> tuple[list[int], dict[str, Any]]:
+    """Path totals and the probability plot's rows, for every step on screen."""
+    steps = max(len(ev.layers) - 1, 0)
+    totals: list[int] = []
+    tables: list[ProbabilityTable] = []
+    work = 0
+    for t, counts in enumerate(path_frontiers(ev.machine, [ev.nodes[n] for n in ev.layers[0]])):
+        work += len(counts)
+        if t > steps or (t and work > MAX_PROFILE_WORK):
+            break
+        totals.append(sum(counts.values()))
+        if t <= MAX_PROFILE_ROWS:
+            tables.append(table_from_counts(t, counts, ev.machine.n_registers, MAX_PROFILE_VALUE))
+    rows = [
+        [_shares(table.pc_probs), [_shares(tail) for tail in table.register_tails]]
+        for table in tables
+    ]
+    clipped = any(tail[-1] > 0 for table in tables for tail in table.register_tails)
+    return totals, {"rows": rows, "clipped_at": MAX_PROFILE_VALUE if clipped else None}
+
+
+def _shares(values: Any) -> list[float]:
+    """Shares to three places, trailing zeros dropped, faint ones kept visible."""
+    out = [max(round(float(v), 3), 0.001) if v else 0 for v in values]
+    while out and out[-1] == 0:
+        out.pop()
+    return [int(v) if v == int(v) else v for v in out]
+
+
+def _sample_paths(ev: Evolution) -> dict[str, Any]:
+    """A handful of paths to trace, each a list of positions in the edge list.
+
+    When every path ends they are picked from the full numbered list, spread
+    out so that neighbors look different. Otherwise they are seeded random
+    runs, cut off at the last step on screen.
+    """
+    if not ev.edges:
+        return {"of": None, "paths": []}
+    ways = None if ev.truncated else continuations(ev)
+    paths: list[dict[str, Any]] = []
+    budget = MAX_SAMPLE_EDGES
+    if ways is not None:
+        total = sum(ways[root] for root in ev.layers[0])
+        chosen = list(dict.fromkeys((i * 0x9E3779B1 % 2**32) * total >> 32 for i in range(24)))
+        for index in chosen:
+            edges = path_at(ev, index)
+            budget -= len(edges)
+            if budget < 0:
+                break
+            paths.append({"number": count_text(index + 1), "edges": edges})
+        return {"of": count_text(total), "paths": paths}
+    outgoing: dict[int, list[int]] = {n: [] for n in ev.nodes}
+    for position, edge in enumerate(ev.edges):
+        outgoing[edge.src].append(position)
+    rng = random.Random(len(ev.edges))
+    for _ in range(SAMPLE_PATHS):
+        node = ev.layers[0][0]
+        walk: list[int] = []
+        while outgoing[node] and len(walk) < len(ev.layers) - 1:
+            step = rng.choice(outgoing[node])
+            walk.append(step)
+            node = ev.edges[step].dst
+        budget -= len(walk)
+        if budget < 0:
+            break
+        paths.append({"number": None, "edges": walk})
+    return {"of": None, "paths": paths}
 
 
 def branchial(ev: Evolution | None, step: int) -> dict[str, Any]:
@@ -127,3 +243,37 @@ def wolfram_text(ev: Evolution | None) -> dict[str, Any]:
     if ev is None:
         return {"ok": False, "text": ""}
     return {"ok": True, "text": to_wl(ev)}
+
+
+def json_text(ev: Evolution | None) -> dict[str, Any]:
+    """The evolution document with exact integers, for the JSON export."""
+    if ev is None:
+        return {"ok": False, "text": ""}
+    return {"ok": True, "text": dumps(evolution_to_json(ev))}
+
+
+def random_machine(seed: int) -> dict[str, Any]:
+    """A random machine worth looking at, found from ``seed`` onward.
+
+    Most random programs stop at once or loop through three states. This
+    walks the seeds upward until one branches, stays alive for a while, and
+    still fits on a screen. The seed it settled on is part of the name, so
+    the same machine can be found again.
+    """
+    depth = 14
+    for offset in range(2000):
+        candidate = seed + offset
+        machine = machine_from_wfr(random_program(candidate, length=4, n_registers=2), 2)
+        start = Config(1, (0, 0))
+        ev = evolve(machine, start, max_steps=depth, max_states=400, max_frontier=60)
+        widest = max(ev.growth_series())
+        if ev.truncation_reason in (None, "max_steps") and widest >= 5 and len(ev.layers) > 10:
+            document = MachineDocument(
+                machine,
+                f"Random machine {candidate}",
+                "Four instructions with random registers and random jumps, picked because it"
+                " branches and keeps going.",
+                start,
+            )
+            return {"document": machine_to_json(document), "seed": candidate, "max_steps": depth}
+    raise RuntimeError("no lively machine nearby")  # pragma: no cover

@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
- "name": "Custom",
- "description": "An editable copy of the grid-paths rule table. Change anything.",
+ "name": "Your own machine",
+ "description": "A copy of grid paths to change however you like. Open the rules and edit anything.",
  "n_registers": 2,
  "rules": [
   {

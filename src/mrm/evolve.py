@@ -48,7 +48,7 @@ class _Truncated(Exception):
         self.reason = reason
 
 
-@dataclass
+@dataclass(repr=False)
 class Evolution:
     """The result of `evolve`. See the module docstring for mode semantics."""
 
@@ -64,9 +64,58 @@ class Evolution:
     max_states: int
     max_frontier: int
 
+    def __repr__(self) -> str:
+        """One line, however large the evolution is."""
+        note = f", truncated by {self.truncation_reason}" if self.truncated else ""
+        return (
+            f"<Evolution mode={self.mode} nodes={len(self.nodes)} edges={len(self.edges)}"
+            f" steps={max(len(self.layers) - 1, 0)}{note}>"
+        )
+
+    def _repr_svg_(self) -> str | None:
+        """Notebooks draw the graph itself, as long as it is small enough to read."""
+        if not self.nodes or len(self.nodes) > 400:
+            return None
+        from .figures import evolution_svg
+
+        return evolution_svg(self, node_text=lambda n: _node_label(self.nodes[n]))
+
     def growth_series(self) -> list[int]:
         """``|layer[t]|`` for each step ``t``."""
         return [len(layer) for layer in self.layers]
+
+    def exact_through(self) -> int:
+        """The last step the evolution fully covers.
+
+        Every run of at most this many steps stays inside the graph, however
+        often it revisits a state, because each state it could leave from by
+        then has been expanded. Equals the last step unless a cap fired
+        partway through a layer.
+        """
+        depth = {n: t for t, layer in enumerate(self.layers) for n in layer}
+        open_nodes = [n for n, kind in self.terminals.items() if kind is TerminalKind.CUTOFF]
+        open_nodes.extend(self.missing_branches())
+        return min((depth[n] for n in open_nodes), default=max(len(self.layers) - 1, 0))
+
+    def missing_branches(self) -> dict[NodeId, int]:
+        """Nodes a cap interrupted mid-expansion, with the branches left out.
+
+        When ``max_states`` fires, the node being expanded at that moment may
+        have some of its successors recorded and others not. It is not a
+        terminal (it has outgoing edges), but its recorded edges are not the
+        whole story either, so anything that weighs branches has to know.
+        At most one node can be in this position.
+        """
+        if self.truncation_reason != "max_states" or not self.edges:
+            return {}
+        node = self.edges[-1].src
+        recorded = 0
+        for edge in reversed(self.edges):
+            if edge.src != node:
+                break
+            recorded += 1
+        missing = len(self.machine.step(self.nodes[node])) - recorded
+        return {node: missing} if missing > 0 else {}
 
     def states_graph(self) -> Graph:
         """The multiway states graph; see `mrm.graph.states_graph`."""
@@ -106,6 +155,10 @@ class Evolution:
                 seen.add(pair)
                 out.append(pair)
         return out
+
+
+def _node_label(config: Config) -> str:
+    return f"{config.pc}|{','.join(str(r) for r in config.registers)}"
 
 
 class _Run:

@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
- "name": "Collatz tree (reverse)",
- "description": "Grow the Collatz tree upward from 1: double any value, and undo 3n + 1 when the value is 4 mod 6 and above 4. Value states are the configurations at pc 1 with the scratch register empty.",
+ "name": "Collatz, backward from 1",
+ "description": "Start at 1 and undo the Collatz rules, by doubling, or by undoing 3n + 1 where that leaves an odd number. Every number found this way falls back to 1.",
  "n_registers": 2,
  "rules": [
   {

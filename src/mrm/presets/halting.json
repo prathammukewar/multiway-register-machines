@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Halting machine",
- "description": "The notebook's machine with reachable halting branches.",
+ "description": "Instruction 6 has nowhere to go once it succeeds, so any branch that reaches it ends there.",
  "n_registers": 2,
  "rules": [
   {

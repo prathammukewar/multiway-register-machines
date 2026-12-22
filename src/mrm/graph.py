@@ -7,6 +7,7 @@ edge order follows the evolution's edge list.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import combinations
 
 from .evolve import Edge, Evolution, NodeId
 from .machine import Config
@@ -81,17 +82,16 @@ def branchial_graph(ev: Evolution, step: int) -> Graph:
     if step == 0:
         return Graph(directed=False, nodes=tuple(layer), edges=())
     previous = set(ev.layers[step - 1])
-    parents: dict[NodeId, set[NodeId]] = {n: set() for n in layer}
-    members = set(layer)
+    position = {n: i for i, n in enumerate(layer)}
+    siblings: dict[NodeId, set[int]] = {}
     for src, dst, _ in ev.edges:
-        if dst in members and src in previous:
-            parents[dst].add(src)
-    edges: list[tuple[NodeId, NodeId, str | None]] = []
-    for i, a in enumerate(layer):
-        for b in layer[i + 1 :]:
-            if a != b and parents[a] & parents[b]:
-                edges.append((a, b, None))
-    return Graph(directed=False, nodes=tuple(layer), edges=tuple(edges))
+        if dst in position and src in previous:
+            siblings.setdefault(src, set()).add(position[dst])
+    pairs: set[tuple[int, int]] = set()
+    for places in siblings.values():
+        pairs.update(combinations(sorted(places), 2))
+    edges = tuple((layer[i], layer[j], None) for i, j in sorted(pairs))
+    return Graph(directed=False, nodes=tuple(layer), edges=edges)
 
 
 def ancestors(ev: Evolution, node: NodeId) -> set[NodeId]:

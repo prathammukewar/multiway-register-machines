@@ -8,11 +8,13 @@ from .analysis import (
     ReconvergenceReport,
     absorption,
     absorption_time_distribution,
+    path_frontiers,
+    probability_profile,
     probability_table,
     reconvergence,
 )
 from .causal import CausalAnalysis, Event, causal_analysis, causal_analysis_to
-from .counting import PathCount, cycle_witness, path_counts, terminal_path_counts
+from .counting import PathCount, cycle_witness, path_at, path_counts, terminal_path_counts
 from .ensemble import EnsembleRow, ensemble
 from .evolve import Edge, Evolution, EvolutionMode, NodeId, TerminalKind, evolve
 from .graph import (
@@ -37,6 +39,7 @@ from .machine import (
     machine_from_wfr,
     rules_from_instructions,
 )
+from .presets import available_presets, load_preset
 from .weblink import decode_fragment, explorer_link
 
 __all__ = [
@@ -64,6 +67,7 @@ __all__ = [
     "absorption",
     "absorption_time_distribution",
     "ancestors",
+    "available_presets",
     "branchial_graph",
     "causal_analysis",
     "causal_analysis_to",
@@ -76,9 +80,13 @@ __all__ = [
     "explorer_link",
     "instructions_from_wfr",
     "layered_layout",
+    "load_preset",
     "machine_from_instructions",
     "machine_from_wfr",
+    "path_at",
     "path_counts",
+    "path_frontiers",
+    "probability_profile",
     "probability_table",
     "reconvergence",
     "rules_from_instructions",

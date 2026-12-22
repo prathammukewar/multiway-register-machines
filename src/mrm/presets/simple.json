@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Simple multiway machine",
- "description": "The notebook's four-instruction warm-up machine.",
+ "description": "The single-way machine with one extra jump. Instruction 2 may now skip instruction 3, and that alone makes the paths multiply.",
  "n_registers": 2,
  "rules": [
   {

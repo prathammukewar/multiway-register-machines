@@ -3,7 +3,7 @@
 The JSON files are the source of truth: the web explorer offers exactly the
 same files, and new models can be added without touching Python. Loading
 goes through `mrm.serialize.machine_from_json`, so anything expressible
-there is a valid preset.
+there is a valid preset. `catalog.py` says how each one is presented.
 """
 
 from __future__ import annotations
@@ -12,22 +12,21 @@ import json
 from importlib import resources
 
 from ..serialize import MachineDocument, machine_from_json
+from .catalog import BY_ID, CATALOG, GROUPS, CatalogEntry, Knob
 
-# Display order: the three headline models first, then the paper's machines.
-PRESET_ORDER = [
-    "grid_paths",
-    "fibonacci",
-    "collatz_reverse",
-    "collatz",
-    "collatz_forward",
-    "fibonacci_paper",
-    "polynomial",
-    "simple",
-    "complete_graph",
-    "halting",
-    "non_halting",
-    "custom",
+__all__ = [
+    "BY_ID",
+    "CATALOG",
+    "GROUPS",
+    "PRESET_ORDER",
+    "CatalogEntry",
+    "Knob",
+    "available_presets",
+    "load_preset",
 ]
+
+# Display order, taken from the catalog so the two can never disagree.
+PRESET_ORDER = [entry.id for entry in CATALOG]
 
 
 def available_presets() -> list[str]:

@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
- "name": "Fibonacci (from the paper)",
- "description": "The paper's Fibonacci machine: repeated additions produce successive Fibonacci numbers in register 1 at the odometer states (pc 1 with registers 3 and 4 empty).",
+ "name": "Fibonacci by adding",
+ "description": "The paper's Fibonacci machine. It adds the two newest numbers over and over, and register 1 holds the next one each time the machine is back at instruction 1 with registers 3 and 4 empty.",
  "n_registers": 4,
  "rules": [
   {
