@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Add two numbers",
- "description": "The paper's add routine, two instructions that move register 1 into register 2 one unit at a time.",
+ "description": "The article's add routine, two instructions that move register 1 into register 2 one unit at a time.",
  "n_registers": 2,
  "rules": [
   {

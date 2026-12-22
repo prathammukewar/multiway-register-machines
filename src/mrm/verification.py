@@ -3,7 +3,7 @@
 Every check compares an engine result against an independent closed form:
 binomial coefficients for grid paths, Fibonacci numbers for the recursion
 model, the arithmetic Collatz map for both Collatz models, and the research
-notebook's recorded values for the paper's machines. All checks are exact.
+notebook's recorded values for the article's machines. All checks are exact.
 """
 
 from __future__ import annotations

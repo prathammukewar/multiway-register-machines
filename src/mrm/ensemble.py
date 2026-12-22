@@ -1,6 +1,6 @@
 """Ensembles of random machines: does the complexity measure predict growth?
 
-The paper's complexity measure is the geometric mean of per-instruction
+The article's complexity measure is the geometric mean of per-instruction
 branch counts, a static prediction of how fast the evolution tree should
 multiply. This module tests that prediction empirically: sample seeded
 random machines, run each one, and compare the predicted branching against

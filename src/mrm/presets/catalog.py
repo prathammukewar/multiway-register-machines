@@ -40,8 +40,8 @@ class CatalogEntry:
 
 GROUPS = {
     "start": "Start here",
-    "paper": "From the paper",
-    "arithmetic": "The paper's arithmetic",
+    "paper": "From the article",
+    "arithmetic": "The article's arithmetic",
     "own": "Your own",
 }
 
@@ -93,7 +93,7 @@ CATALOG = (
         max_steps=8,
         try_next=(
             "Open the program diagrams under the rules and compare the row of boxes with the "
-            "circle. The paper prefers the circle for machines with many jumps, like this one."
+            "circle. The article prefers the circle for machines with many jumps, like this one."
         ),
     ),
     CatalogEntry(

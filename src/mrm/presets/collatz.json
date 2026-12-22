@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Collatz, both ways at once",
- "description": "The paper's Collatz machine, started at 5. Each time a number is finished the machine tries both 3n + 1 and n / 2, odd or not, so every mixture of the two shows up.",
+ "description": "The article's Collatz machine, started at 5. Each time a number is finished the machine tries both 3n + 1 and n / 2, odd or not, so every mixture of the two shows up.",
  "n_registers": 2,
  "rules": [
   {

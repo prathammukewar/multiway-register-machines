@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Five-instruction machine",
- "description": "The machine the paper uses to introduce its rule diagram and its circle diagram. Four of its five instructions can go more than one way.",
+ "description": "The machine the article uses to introduce its rule diagram and its circle diagram. Four of its five instructions can go more than one way.",
  "n_registers": 2,
  "rules": [
   {

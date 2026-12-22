@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Collatz from 5",
- "description": "The paper's Collatz machine with parity choosing the branch, the way its collatzSimulate does. Odd numbers take 3n + 1 and even numbers take n / 2.",
+ "description": "The article's Collatz machine with parity choosing the branch, the way its collatzSimulate does. Odd numbers take 3n + 1 and even numbers take n / 2.",
  "n_registers": 2,
  "rules": [
   {

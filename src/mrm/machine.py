@@ -10,7 +10,7 @@ Two layers:
   ``MultiwayRegisterMachine``. Instructions compile to rules via
   `machine_from_instructions`, so both layers share one evolution engine.
 
-Register indices are 1-based throughout, matching the paper and the WFR code.
+Register indices are 1-based throughout, matching the article and the WFR code.
 A configuration is `(pc, registers)` with ``pc`` 1-based.
 """
 

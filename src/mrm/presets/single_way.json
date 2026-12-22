@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Single-way machine",
- "description": "The paper's first example, an ordinary register machine with four instructions. Every step has exactly one outcome, so there is one path and nothing to merge.",
+ "description": "The article's first example, an ordinary register machine with four instructions. Every step has exactly one outcome, so there is one path and nothing to merge.",
  "n_registers": 2,
  "rules": [
   {

@@ -1,4 +1,4 @@
-"""The paper's machine builders and named machines, ported from the research
+"""The article's machine builders and named machines, ported from the research
 notebook ("Modeling Polynomials Using Register Machines" and onward).
 
 Builders produce raw WFR-style instruction lists so they compose exactly the
@@ -94,7 +94,7 @@ def subtract(shift: int = 0, nxt: _TargetSpec = None, regs: tuple[int, int] = (1
 
 
 def polynomial_creater() -> RawProgram:
-    """The paper's polynomial machine: computes ``c * x**y + x``.
+    """The article's polynomial machine: computes ``c * x**y + x``.
 
     From the initial configuration ``(1, (c, x, 0, 0, y))`` the machine halts
     with the value in register 1, so ``c = 2`` gives ``2 * x**y + x``. The
@@ -105,7 +105,7 @@ def polynomial_creater() -> RawProgram:
 
 
 def collatz_instructions() -> RawProgram:
-    """The paper's Collatz machine.
+    """The article's Collatz machine.
 
     Registers ``(r1, r2)``; the value lives in ``r2`` at the odometer states
     ``pc == 8, r1 == 0``. Instruction 8 branches multiway to both the
@@ -117,7 +117,7 @@ def collatz_instructions() -> RawProgram:
 
 
 def fibonacci_instructions() -> RawProgram:
-    """The paper's Fibonacci machine.
+    """The article's Fibonacci machine.
 
     From ``(1, (1, 1, 0, 0))`` the odometer states ``pc == 1, r3 == r4 == 0``
     carry successive Fibonacci numbers in register 1.

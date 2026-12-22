@@ -349,7 +349,7 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--out", help="output path (default: stdout)")
     export.set_defaults(func=_cmd_export)
 
-    figure = sub.add_parser("figure", help="regenerate a paper figure")
+    figure = sub.add_parser("figure", help="regenerate an article figure")
     figure.add_argument("name", help="figure name, or 'all'")
     figure.add_argument("--out", required=True, help="output directory")
     figure.set_defaults(func=_cmd_figure)

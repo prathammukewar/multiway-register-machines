@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Raise to a power",
- "description": "The paper's power routine. It runs multiply once for each unit of the exponent in register 5 and leaves r1 · r2^r5 in register 1.",
+ "description": "The article's power routine. It runs multiply once for each unit of the exponent in register 5 and leaves r1 · r2^r5 in register 1.",
  "n_registers": 5,
  "rules": [
   {

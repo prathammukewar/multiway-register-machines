@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Multiply by 4",
- "description": "The paper's scalar routine. It takes 1 from register 1 and adds 1 to register 2 four times, until register 1 is empty.",
+ "description": "The article's scalar routine. It takes 1 from register 1 and adds 1 to register 2 four times, until register 1 is empty.",
  "n_registers": 2,
  "rules": [
   {

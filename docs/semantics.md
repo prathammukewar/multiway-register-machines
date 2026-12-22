@@ -1,7 +1,7 @@
 # Formal semantics
 
 This document specifies the model the `mrm` package implements, precisely
-enough that the implementation can be checked against the paper without
+enough that the implementation can be checked against the article without
 reading Python. Where the Wolfram original left behavior implicit, the
 resolution is recorded in [ASSUMPTIONS.md](../ASSUMPTIONS.md); the mapping
 from Wolfram functions to Python is in [porting-notes.md](porting-notes.md).
@@ -15,7 +15,7 @@ are 1-indexed throughout.
 
 ## The instruction model
 
-This is the paper's model, and the input format of the Wolfram Function
+This is the article's model, and the input format of the Wolfram Function
 Repository resource `MultiwayRegisterMachine`. A program is a list
 `I_1, ..., I_m` of instructions of two shapes:
 
@@ -70,7 +70,7 @@ sequence equals the instruction model's successor sequence, element for
 element. Golden tests pin this equality to the published Wolfram outputs.
 
 The rule model is strictly more expressive: the modular conditions express
-the parity dispatch the paper's `collatzSimulate` performs outside the
+the parity dispatch the article's `collatzSimulate` performs outside the
 instruction format, and multi-register updates shorten arithmetic loops.
 Everything expressible remains a counter machine with conjunctive guards and
 additive updates.

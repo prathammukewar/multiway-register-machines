@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Polynomial",
- "description": "Built in the paper from its power, scalar and add routines. It leaves r1 · r2^r5 + r2 in register 1, so starting from 2, 2 and 3 it computes 2·2³ + 2.",
+ "description": "Built in the article from its power, scalar and add routines. It leaves r1 · r2^r5 + r2 in register 1, so starting from 2, 2 and 3 it computes 2·2³ + 2.",
  "n_registers": 5,
  "rules": [
   {

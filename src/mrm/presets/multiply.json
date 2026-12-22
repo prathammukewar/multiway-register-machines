@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Multiply two numbers",
- "description": "The paper's multiply routine. For each unit in register 1 it adds register 2 to register 4, using register 3 to remember the value of register 2.",
+ "description": "The article's multiply routine. For each unit in register 1 it adds register 2 to register 4, using register 3 to remember the value of register 2.",
  "n_registers": 4,
  "rules": [
   {

@@ -1,7 +1,7 @@
 {
  "schema": "mrm/machine/1",
  "name": "Subtract two numbers",
- "description": "The paper's subtract routine. It takes 1 from each register in turn until one of them is empty.",
+ "description": "The article's subtract routine. It takes 1 from each register in turn until one of them is empty.",
  "n_registers": 2,
  "rules": [
   {

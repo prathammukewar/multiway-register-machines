@@ -2,7 +2,7 @@
 
 The explorer keeps its whole state (machine document plus evolution
 parameters) in the URL hash, deflate-compressed and base64url-encoded. This
-module produces the same tokens from Python, so a figure in the paper can
+module produces the same tokens from Python, so a figure in the article can
 carry a link that reopens the exact view that produced it:
 
     mrm link fibonacci --max-steps 40

@@ -25,3 +25,5 @@ First public release.
   keys, traced path by path, merged and split, and edited with undo. Results
   can be shared as a link, a picture or a live embed, and saved as SVG, PNG,
   JSON, Wolfram Language or a machine file.
+- Five exercises with answers that open as machines, and a list of the
+  article's figures with a live page for each.
