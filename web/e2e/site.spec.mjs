@@ -73,7 +73,9 @@ test("the slider changes the machine and the address", async ({ page }) => {
   await expect(lead(page)).toHaveText("832,040 paths");
   await expect(page).toHaveURL(/\/fibonacci\/#30$/);
   await page.reload();
+  await expect(lead(page)).not.toHaveText("6,765 paths");
   await expect(lead(page)).toHaveText("832,040 paths", { timeout: 90_000 });
+  await expect(page).toHaveTitle(/832,040 paths through 30 states/);
 });
 
 test("machines open from the list and the back button returns", async ({ page }) => {

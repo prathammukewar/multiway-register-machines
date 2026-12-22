@@ -356,6 +356,11 @@ class App {
     void this.saveAddress(options.push ?? false);
     if (!this.engine.isReady && this.isDefault() && this.knob === null) {
       await this.showStored(this.entry?.id ?? "", options);
+    } else if (!this.engine.isReady && !this.run) {
+      // The page arrives with the front machine's result; this is another one.
+      byId("lead").textContent = "One moment";
+      byId("tail").textContent = "while Python loads";
+      byId("note").textContent = "";
     }
     if (this.busy) {
       this.queued = options;
@@ -436,6 +441,9 @@ class App {
     const slider = byId<HTMLInputElement>("step-slider");
     slider.max = String(this.lastStep);
     this.goToStep(this.lastStep);
+    const { lead, tail } = run.headline;
+    const front = location.href.split(/[?#]/)[0] === ROOT && this.isDefault();
+    if (!front) document.title = `${this.state.doc.name ?? "Machine"}: ${lead} ${tail}`;
     if (options.reveal && !reducedMotion() && !document.hidden) this.play(options.reveal);
     document.body.classList.add("ready");
   }
@@ -460,7 +468,7 @@ class App {
       const deeper = Math.min(5000, Math.ceil((depth * 1.5) / 5) * 5);
       line.replaceChildren(
         `The paths go on past step ${depth}.`,
-        button(`Go to ${deeper}`, () => {
+        button(`Go on to step ${deeper}`, () => {
           byId<HTMLInputElement>("depth").value = String(deeper);
           this.settingsChanged();
         }, { class: "plain" }),

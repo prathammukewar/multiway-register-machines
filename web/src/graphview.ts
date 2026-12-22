@@ -849,8 +849,10 @@ export class GraphView {
       { passive: false },
     );
 
+    // A tap opens the card, which says more than the hover note would.
+    const hovers = window.matchMedia("(hover: hover)");
     host.addEventListener("mouseover", (event) => {
-      if (this.canvas || dragging) return;
+      if (this.canvas || dragging || !hovers.matches) return;
       const node = (event.target as Element).closest<SVGGElement>("g.node");
       const edge = (event.target as Element).closest<SVGGElement>("g.edge");
       const { clientX, clientY } = event;
@@ -861,7 +863,7 @@ export class GraphView {
       } else this.onHover(null, 0, 0);
     });
     host.addEventListener("mousemove", (event) => {
-      if (!this.canvas || dragging) return;
+      if (!this.canvas || dragging || !hovers.matches) return;
       const node = this.nearest(...local(event));
       host.classList.toggle("pointing", node !== null);
       this.onHover(node && { kind: "node", id: node.id }, event.clientX, event.clientY);
