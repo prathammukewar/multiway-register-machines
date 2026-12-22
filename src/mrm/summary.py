@@ -8,6 +8,7 @@ the command line all say the same thing about the same run.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from fractions import Fraction
 from math import comb
@@ -204,6 +205,11 @@ def _known_result(ev: Evolution) -> str:
         found = _readings(ev, 8, {1}, 2)
         if len(found) > 1:
             return f"{len(found)} numbers finished so far: {_listed(sorted(found))}."
+    if rules == _compiled(builders.SIMPLE_MRM, 2).rules and ev.truncated and start.pc == 1:
+        return (
+            "Every round takes 3 or 4 steps, so each count is the one from 3 steps before plus"
+            " the one from 4 steps before."
+        )
     if rules == _compiled(builders.COMPLETE_GRAPH, ev.machine.n_registers).rules and ev.truncated:
         steps = len(ev.layers) - 1
         return f"That is 2{_power(steps)}, since every step doubles the paths."
@@ -271,6 +277,16 @@ def _readings(ev: Evolution, pc: int, empty: set[int], register: int) -> list[in
 def _listed(values: list[int], limit: int = 16) -> str:
     shown = ", ".join(f"{v:,}" for v in values[:limit])
     return f"{shown} and {len(values) - limit} more" if len(values) > limit else shown
+
+
+def growth_per_step(totals: list[int]) -> float | None:
+    """The factor by which paths multiplied, on average, at each step taken.
+
+    The article's complexity estimates this number from the program alone, so
+    the two are worth reading side by side.
+    """
+    steps = len(totals) - 1
+    return math.exp(math.log(totals[-1]) / steps) if steps > 0 and totals[-1] > 0 else None
 
 
 def odds_rows(odds: Outlook) -> list[tuple[str, str, str]]:

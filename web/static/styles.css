@@ -449,7 +449,8 @@ body:not(.ready) .hint { display: none; }
 .bars rect { fill: var(--bar); }
 .bars .column { fill: transparent; }
 .bars .column:hover { fill: var(--hairline); }
-.bars + .quiet { margin-top: 8px; }
+.sequence { font: 13px/20px var(--mono); color: var(--secondary); overflow-wrap: anywhere; }
+.sequence + .quiet { margin-top: 4px; }
 .ends li { display: flex; justify-content: space-between; padding: 4px 0; font: 13px/20px var(--mono); }
 .ends span { color: var(--secondary); }
 

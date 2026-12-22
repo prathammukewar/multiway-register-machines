@@ -10,6 +10,8 @@ const TIPS = {
   states: "Different combinations of instruction and register values. With merging off, every path gets its own copies.",
   arrows: "Rules firing. Two rules joining the same pair of states count twice.",
   complexity: "The article's measure: the geometric mean, over the instructions, of how many ways each one can go.",
+  measured: "How much the number of paths really multiplies at each step, on average over the steps drawn. The complexity tries to predict this from the program alone.",
+  sequence: "How many different paths there are after 0, 1, 2 and so on steps.",
   ends: "How many different paths reach each state where a path ends. Click one to find it in the graph.",
   growth: "States reached for the first time at each step.",
 };
@@ -41,6 +43,7 @@ export function renderNumbers(
   fact(evolution.parameters.mode === "tree" ? "Boxes" : "States", evolution.nodes.length.toLocaleString("en-US"), TIPS.states);
   fact("Arrows", evolution.edges.length.toLocaleString("en-US"), TIPS.arrows);
   if (run.complexity) fact("Complexity", run.complexity, TIPS.complexity);
+  if (run.growth) fact("Path growth per step", run.growth, TIPS.measured);
   host.append(facts);
 
   const stops = run.stopping_times ?? [];
@@ -83,8 +86,22 @@ export function renderNumbers(
       h("h3", { text: "New states at each step", tip: TIPS.growth }),
       bars(growth, (count, step) => `${plural(count, "new state")} at step ${step}`),
     );
-    const link = sequenceLink(run);
-    if (link) host.append(link);
+  }
+  const terms = run.path_sequence ?? [];
+  if (terms.length >= 8) {
+    const link = h("a", {
+      text: "Look it up in the OEIS",
+      attrs: {
+        href: `https://oeis.org/search?q=${terms.slice(1, 14).join(",")}`,
+        target: "_blank",
+        rel: "noopener",
+      },
+    });
+    host.append(
+      h("h3", { text: "Paths after each step", tip: TIPS.sequence }),
+      h("p", { class: "sequence", text: `${terms.join(", ")}, …` }),
+      h("p", { class: "quiet" }, link),
+    );
   }
 }
 
@@ -117,17 +134,4 @@ function bars(values: number[], label: (value: number, index: number) => string)
     chart.append(bar, column);
   });
   return chart;
-}
-
-/** A search link, only for growth that is a sequence and not a finished shape. */
-function sequenceLink(run: RunOk): HTMLElement | null {
-  const { growth_series: growth, truncation_reason: reason, parameters } = run.evolution;
-  if (reason !== "max_steps" || parameters.mode !== "states") return null;
-  if (growth.length < 9 || new Set(growth).size < 4) return null;
-  const terms = growth.slice(0, 16).join(",");
-  const link = h("a", {
-    text: "Look this sequence up in the OEIS",
-    attrs: { href: `https://oeis.org/search?q=${terms}`, target: "_blank", rel: "noopener" },
-  });
-  return h("p", { class: "quiet" }, link);
 }

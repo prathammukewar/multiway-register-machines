@@ -101,8 +101,8 @@ CATALOG = (
         "paper",
         max_steps=24,
         try_next=(
-            "Switch to the registers view. Register 2 fills up faster than register 1, which "
-            "is what the paper reads off its probability plot."
+            "Compare two figures under Numbers. The article's complexity score is 1.19, and "
+            "the paths really multiply by 1.22 at each step."
         ),
     ),
     CatalogEntry(

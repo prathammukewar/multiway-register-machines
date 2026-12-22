@@ -115,10 +115,17 @@ class TestSuggestions:
             r for machine in rules for r in machine if r.pc_from == 6
         }
 
-    def test_simple_fills_register_2_faster(self):
-        _, ev = outcome("simple")
-        last = [ev.nodes[n].registers for n in ev.layers[-1]]
-        assert min(r2 for _, r2 in last) > sum(r1 for r1, _ in last) / len(last)
+    def test_simple_grows_a_little_faster_than_its_complexity(self):
+        doc = json.dumps(machine_to_json(load_preset("simple")))
+        payload, _ = run(doc, json.dumps({**DEFAULT_PARAMS, "max_steps": 24}))
+        assert (
+            payload["complexity"][:4] == "1.18" and round(float(payload["complexity"]), 2) == 1.19
+        )
+        assert round(float(payload["growth"]), 2) == 1.22
+        # OEIS A079398: a(n) = a(n - 3) + a(n - 4), as the headline's note says.
+        counts = [int(term) for term in payload["path_sequence"]]
+        assert counts[:9] == [1, 1, 2, 2, 2, 3, 4, 4, 5]
+        assert all(counts[n] == counts[n - 3] + counts[n - 4] for n in range(4, len(counts)))
 
     def test_complete_graph_settles_at_a_third_each(self):
         payload, _ = run(

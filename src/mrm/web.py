@@ -51,7 +51,14 @@ from .serialize import (
     machine_from_json,
     machine_to_json,
 )
-from .summary import count_text, headline, odds_rows, outlook, routes_by_step
+from .summary import (
+    count_text,
+    growth_per_step,
+    headline,
+    odds_rows,
+    outlook,
+    routes_by_step,
+)
 
 # The settings the page starts with. `mrm.weblink.app_state` uses the same
 # values, web/src/main.ts mirrors them, and the catalog overrides the depth.
@@ -126,6 +133,10 @@ def payload_for(ev: Evolution, *, analyze: bool = True) -> dict[str, Any]:
     }
     totals, payload["profile"] = _profile(ev)
     payload["routes"] = [count_text(total, "path") for total in routes_by_step(ev, totals)]
+    if ev.truncation_reason == "max_steps" and max(totals) > 1:
+        growth = growth_per_step(totals)
+        payload["growth"] = f"{growth:.4f}" if growth else None
+        payload["path_sequence"] = [str(total) for total in totals[:16]]
 
     odds = None
     if analyze and analysis_tractable(ev):

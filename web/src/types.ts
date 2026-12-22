@@ -86,6 +86,10 @@ export interface RunOk {
   expected_steps?: { value: string; exact: string | null };
   stopping_times?: number[];
   complexity?: string;
+  /** Average factor by which paths multiply per step, for runs cut by depth. */
+  growth?: string | null;
+  /** Paths after 0, 1, 2 and so on steps, in full. */
+  path_sequence?: string[];
   rule_plot?: string;
   circle_plot?: string;
 }
