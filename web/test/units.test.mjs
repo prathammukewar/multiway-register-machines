@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
 import { decodeState, encodeState, machineAddress, readAddress, readView } from "../js/address.js";
-import { describeRule } from "../js/describe.js";
+import { describeAction, describeRule } from "../js/describe.js";
 import { formatGuard, formatUpdates, parseGuard, parseUpdates } from "../js/editor.js";
 
 const ROOT = "https://example.org/site/";
@@ -98,6 +98,7 @@ test("rules read as sentences", () => {
     id: "x", pc_from: from, pc_to: to, guard: parseGuard(guard), updates: parseUpdates(updates),
   });
   assert.equal(describeRule(rule("r1>=3", "r1-=1"), true), "If r1 is at least 3, take 1 from r1");
+  assert.equal(describeAction(rule("r1>=3", "r1-=1"), true), "take 1 from r1");
   assert.equal(
     describeRule(rule("r1==0 & r2%2==1", "", 8, 4)),
     "At instruction 8, if r1 is empty and r2 is odd, go to 4",

@@ -39,6 +39,8 @@ test("a real click selects a state, and a drag does not", async ({ page }) => {
   await chip(page, "16").click();
   await expect(page.locator("g.node.selected")).toHaveCount(1);
   await expect(page.locator("#card")).toContainText("5 paths lead here");
+  await expect(page.locator("#card .choices li")).toHaveText(["take 1 from r1", "take 2 from r1"]);
+  await shot(page, `card-${test.info().project.name}`);
   await chip(page, "16").click();
   await expect(page.locator("g.node.selected")).toHaveCount(0);
 

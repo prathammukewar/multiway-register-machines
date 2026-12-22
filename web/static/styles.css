@@ -374,6 +374,8 @@ h1 { font: inherit; }
 }
 .card h3 { font: 500 14px/20px var(--mono); color: var(--text); }
 .card ul, .card > p { margin-top: 8px; color: var(--secondary); }
+.card .choices { margin-top: 4px; }
+.card .choices li { display: flex; align-items: center; gap: 8px; }
 .card .buttons { margin-top: 12px; }
 .card .plain:first-child { margin-left: -12px; }
 #story { flex: none; }

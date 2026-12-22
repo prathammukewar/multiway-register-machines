@@ -11,7 +11,7 @@ import {
   stateAddress,
 } from "./address.js";
 import { CancelledError, EngineClient, type EngineStage } from "./api.js";
-import { describeEnd, describeRule, plural, registersText } from "./describe.js";
+import { describeAction, describeEnd, describeRule, plural, registersText } from "./describe.js";
 import { button, byId, h, reducedMotion } from "./dom.js";
 import { MachineEditor } from "./editor.js";
 import { GraphView, type HoverTarget } from "./graphview.js";
@@ -646,20 +646,27 @@ class App {
     this.sample = -1;
     const [, pc, registers] = node;
     const { layers, edges, terminals } = run.evolution;
-    const names = (at: 0 | 1) => [...new Set(edges.filter((e) => e[at] === id).map((e) => e[2]))];
-    const [leaving, arriving] = [names(0), names(1)];
+    const arrives = edges.some((edge) => edge[1] === id);
+    const leaving = [...new Set(edges.filter((edge) => edge[0] === id).map((edge) => edge[2]))];
+    const slots = new Map(this.graph.ruleSlots());
     const count = run.paths[String(id)] ?? "0";
     const ways = count === "endless" ? "Endless paths lead" : count === "1" ? "One path leads" : `${count} paths lead`;
     const first = layers.findIndex((layer) => layer.includes(id));
     const facts = [
-      arriving.length ? `${ways} here, the shortest in ${plural(first, "step")}` : "Every path starts here",
-      arriving.length ? `Arrives by ${arriving.join(", ")}` : "",
-      leaving.length ? `Leaves by ${leaving.join(", ")}` : "",
+      arrives ? `${ways} here, the shortest in ${plural(first, "step")}` : "Every path starts here",
       describeEnd(terminals[String(id)]),
     ];
+    const next = leaving.flatMap((name) => {
+      const rule = this.rules.get(name);
+      if (!rule) return [];
+      const slot = slots.get(name) ?? -1;
+      const swatch = h("span", { class: `swatch rule-${slot < 0 ? "other" : slot}` });
+      return [h("li", {}, swatch, describeAction(rule, this.onlyPc))];
+    });
     this.openCard(
       h("h3", { text: `${this.onlyPc ? "" : `Instruction ${pc}, `}${registersText(registers)}` }),
       h("ul", {}, ...facts.filter(Boolean).map((text) => h("li", { text }))),
+      ...(next.length ? [h("p", { text: "From here a path can" }), h("ul", { class: "choices" }, ...next)] : []),
       h("div", { class: "buttons" }, button("Close", () => this.graph.select(null), { class: "plain" })),
     );
   }

@@ -26,20 +26,24 @@ function listed(parts: string[]): string {
   return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
-/** What a rule does, as one sentence. `onlyPc` drops the instruction numbers
- * when the machine has just one, since they would never change. */
-export function describeRule(rule: RuleJson, onlyPc = false): string {
+/** Only what a rule changes: "take 1 from r1 and go to 3". */
+export function describeAction(rule: RuleJson, onlyPc = false): string {
   const moves = rule.updates.map(describeUpdate);
   if (!onlyPc) {
     const target = rule.pc_to === rule.pc_from ? `stay at ${rule.pc_to}` : `go to ${rule.pc_to}`;
     moves.push(target);
   }
-  const action = listed(moves) || "change nothing";
+  return listed(moves) || "change nothing";
+}
+
+/** What a rule does, as one sentence. `onlyPc` drops the instruction numbers
+ * when the machine has just one, since they would never change. */
+export function describeRule(rule: RuleJson, onlyPc = false): string {
   const when = listed(rule.guard.map(describeCondition));
   const sentence = [
     onlyPc ? "" : `At instruction ${rule.pc_from}, `,
     when ? `if ${when}, ` : "",
-    action,
+    describeAction(rule, onlyPc),
   ].join("");
   return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
