@@ -7,7 +7,15 @@ import pytest
 from mrm import Config, Machine, Rule, evolve
 from mrm.builders import fibonacci_machine, grid_paths_machine, random_program
 from mrm.machine import machine_from_wfr
-from mrm.summary import count_text, odds_rows, ordinal, outlook, percent_text, routes_by_step
+from mrm.summary import (
+    count_text,
+    headline,
+    odds_rows,
+    ordinal,
+    outlook,
+    percent_text,
+    routes_by_step,
+)
 
 
 @pytest.mark.parametrize(
@@ -50,6 +58,22 @@ def test_ordinals():
     assert [ordinal(n) for n in (1, 2, 3, 4, 11, 12, 13, 21, 22, 103, 111)] == [
         "1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "103rd", "111th",
     ]  # fmt: skip
+
+
+def test_finished_graphs_with_loops_say_so():
+    def note(*rules):
+        ev = evolve(Machine(1, rules, frozenset({9})), Config(1, (0,)))
+        result = headline(ev, [1], outlook(ev))
+        assert result.lead == "Endless paths"
+        return result.note
+
+    stay, stop = Rule("stay", 1, (), (), 1), Rule("stop", 1, (), (), 9)
+    trap, spin = Rule("trap", 1, (), (), 2), Rule("spin", 2, (), (), 2)
+    assert note(stay, stop) == "A random run still stops every time, after 2 steps on average."
+    assert (
+        note(stay, stop, trap, spin) == "A random run stops 50.0% of the time and otherwise loops."
+    )
+    assert note(stay, trap, spin) == "None of them ever stops."
 
 
 def test_routes_climb_to_the_total():

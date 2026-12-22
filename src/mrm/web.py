@@ -53,6 +53,7 @@ from .serialize import (
 )
 from .summary import (
     count_text,
+    decimal_text,
     growth_per_step,
     headline,
     odds_rows,
@@ -149,7 +150,7 @@ def payload_for(ev: Evolution, *, analyze: bool = True) -> dict[str, Any]:
             expected = odds.expected_steps
             if expected is not None:
                 payload["expected_steps"] = {
-                    "value": f"{float(expected):,.2f}".rstrip("0").rstrip("."),
+                    "value": decimal_text(expected),
                     "exact": str(expected) if len(str(expected)) <= 48 else None,
                 }
             # Without a loop every path ends within as many steps as there are

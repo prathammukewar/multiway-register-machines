@@ -134,7 +134,7 @@ await hold(1.2);
 // The article's machines, and its probability plot.
 await press(machine("non_halting"), 0.8);
 await lead("1,278").or(page.locator("#tail", { hasText: "by step" })).first().waitFor();
-await hold(2.4);
+await hold(2.8);
 await press(page.locator("#view-registers"), 0.6);
 await hold(1.8);
 await browser.close();

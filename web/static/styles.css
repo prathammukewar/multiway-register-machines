@@ -336,6 +336,13 @@ h1 { font: inherit; }
 .focusing .node:not(.on), .focusing .edge:not(.on), .rule-focus .edge:not(.on) { opacity: 0.12; }
 .later { display: none; }
 
+/* Too small to read: keep the shape, drop the lettering. */
+.far .node text, .far .node .rule, .far .head { display: none; }
+.far .node .chip { fill: var(--text); stroke-width: 0; }
+.far .node.selected .chip { fill: var(--accent); }
+.far .edge .line { stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.far .edge.route .line, .far .edge.touching .line { stroke-width: 2px; }
+
 /* While states slide together or apart, the arrows wait. */
 .arriving .edge, .leaving .edge { opacity: 0; }
 .merging .arriving .node, .splitting .leaving .node { opacity: 0; }
@@ -415,7 +422,7 @@ body:not(.ready) .below { visibility: hidden; }
 .inspector summary { width: fit-content; color: var(--secondary); font-size: 13px; cursor: pointer; }
 .inspector summary:hover { color: var(--text); }
 .inspector details > :not(summary) { margin-top: 12px; }
-.inspector footer { padding: 20px; color: var(--muted); font-size: 13px; }
+.inspector footer { display: grid; gap: 12px; padding: 20px; color: var(--muted); font-size: 13px; }
 
 .rule-sentences { margin: 0 -8px 12px; }
 .rule-sentences li { display: flex; align-items: baseline; gap: 10px; padding: 6px 8px; border-radius: 8px; }
@@ -481,6 +488,18 @@ body:not(.ready) .below { visibility: hidden; }
 .embed .toolbar { margin-top: 8px; }
 .embed .open-full { display: inline; margin-left: auto; font-size: 13px; }
 
+/* ---- exercises: a page to read ---- */
+
+.reading { height: auto; }
+.reading main { width: 100%; max-width: 688px; margin: 0 auto; padding: 48px 24px 96px; font-size: 16px; line-height: 26px; }
+.reading h1 { font-size: 34px; line-height: 40px; font-weight: 600; letter-spacing: -0.02em; }
+.reading .opening { margin-top: 16px; font-size: 18px; line-height: 28px; color: var(--secondary); }
+.reading section { margin-top: 48px; }
+.reading h2 { font-size: 20px; line-height: 28px; }
+.reading section p { margin-top: 12px; text-wrap: pretty; }
+.reading details { margin-top: 16px; padding: 12px 16px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--card); }
+.reading summary { cursor: pointer; font-weight: 500; }
+
 /* ---- narrower screens ---- */
 
 @media (max-width: 1240px) {
@@ -518,7 +537,7 @@ body:not(.ready) .below { visibility: hidden; }
   .bar { height: 52px; padding: 0 16px; gap: 8px; }
   .brand { font-size: 15px; gap: 8px; }
   .bar nav a, .bar nav button { padding: 5px 8px; font-size: 13px; }
-  #how { display: none; }
+  #how, .bar .wide { display: none; }
   .shell { display: flex; flex-direction: column; }
   .stage { padding: 16px 16px 8px; }
   .machines { padding: 8px 16px; border-top: 1px solid var(--hairline); }

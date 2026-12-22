@@ -21,6 +21,8 @@ PRESETS = ROOT / "src" / "mrm" / "presets"
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from exercises import exercises_page  # noqa: E402
+
 from mrm.presets import CATALOG, GROUPS, load_preset  # noqa: E402
 from mrm.serialize import machine_to_json  # noqa: E402
 from mrm.web import DEFAULT_PARAMS, run  # noqa: E402
@@ -173,7 +175,11 @@ def main() -> None:
     write_json(
         public / "catalog.json", {"wheel": wheel.name, "groups": groups, "machines": machines}
     )
-    urls = [SITE, *(f"{SITE}{entry.id}/" for entry in CATALOG)]
+    exercises = (WEB / "exercises.html").read_text().replace("{{SITE}}", SITE)
+    exercises = exercises.replace("static/styles.css", f"static/styles.css?v={stamp}")
+    (out / "exercises").mkdir()
+    (out / "exercises" / "index.html").write_text(exercises_page(exercises, "../"))
+    urls = [SITE, *(f"{SITE}{entry.id}/" for entry in CATALOG), f"{SITE}exercises/"]
     (out / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'

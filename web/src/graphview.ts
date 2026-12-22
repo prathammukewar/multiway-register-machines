@@ -6,6 +6,7 @@
  * and hovering still work.
  */
 
+import { registersText } from "./describe.js";
 import { reducedMotion, svg } from "./dom.js";
 import type { EndKind, RunOk } from "./types.js";
 
@@ -22,6 +23,8 @@ const GUTTER = 40;
 const READABLE = 0.62;
 /** A graph that is only a little too tall is shrunk to this before it is cropped. */
 const SMALLEST = 0.5;
+/** Below this the labels cannot be read, so only shapes are drawn. */
+const FAR = 0.42;
 export const RULE_SLOTS = 8;
 
 type Point = [number, number];
@@ -437,6 +440,7 @@ export class GraphView {
       "transform",
       `translate(${this.camera.x.toFixed(2)} ${this.camera.y.toFixed(2)}) scale(${this.camera.k})`,
     );
+    this.surface?.classList.toggle("far", this.camera.k < FAR);
     this.placeAxis();
     this.paintSoon();
   }
@@ -526,7 +530,9 @@ export class GraphView {
       tabindex: first ? 0 : -1,
       role: "button",
       "data-id": node.id,
-      "aria-label": `Instruction ${pc}, registers ${registers.join(", ")}`,
+      // The name is what is written on the chip; the rest explains it.
+      "aria-label": `${onlyPc ? "" : `${pc} `}${registers.join(", ")}`,
+      "aria-description": `Instruction ${pc}, ${registersText(registers)}`,
     });
     const left = -width / 2;
     group.append(
@@ -542,15 +548,16 @@ export class GraphView {
     let center = 0;
     if (!onlyPc) {
       const room = String(pc).length * CHAR + 12;
-      const badge = svg("text", { class: "pc", x: left + room / 2 + 2, y: 4, "aria-hidden": "true" });
+      const badge = svg("text", { class: "pc", x: left + room / 2 + 2, y: 4 });
       badge.textContent = String(pc);
       group.append(
         badge,
+        " ",
         svg("line", { class: "rule", x1: left + room + 1, x2: left + room + 1, y1: -7, y2: 7 }),
       );
       center = room / 2;
     }
-    const label = svg("text", { class: "registers", x: center, y: 4, "aria-hidden": "true" });
+    const label = svg("text", { class: "registers", x: center, y: 4 });
     label.textContent = registers.join(", ");
     group.append(label);
     return group;

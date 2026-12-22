@@ -50,6 +50,11 @@ def count_text(value: int, noun: str = "", plural: str | None = None) -> str:
     return f"{number} {noun if value == 1 else plural or noun + 's'}"
 
 
+def decimal_text(value: Fraction) -> str:
+    """Two decimals at most, without trailing zeros."""
+    return f"{float(value):,.2f}".rstrip("0").rstrip(".")
+
+
 def percent_text(share: Fraction) -> str:
     """A percentage that never rounds an uncertain outcome to 0% or 100%."""
     if share == 0:
@@ -134,6 +139,8 @@ def headline(ev: Evolution, frontier_totals: list[int], odds: Outlook | None = N
         total = sum(ways[root] for root in ev.layers[0])
         tail = f"through {states}" if ev.mode == "states" else "drawn one by one"
         return Headline(count_text(total, "path"), tail, note)
+    if not ev.truncated:
+        return Headline("Endless paths", f"through {states}", note or _loop_note(odds))
     reached = min(steps, len(frontier_totals) - 1)
     live = frontier_totals[reached]
     tail = f"after {count_text(reached, 'step')}"
@@ -145,6 +152,18 @@ def headline(ev: Evolution, frontier_totals: list[int], odds: Outlook | None = N
             within = "by then" if odds.within == reached else f"within {odds.within} steps"
             note = f"{percent_text(odds.stops)} of random runs have stopped {within}."
     return Headline(count_text(live, "path"), tail, note)
+
+
+def _loop_note(odds: Outlook | None) -> str:
+    """What a random run does in a finished graph that contains a loop."""
+    if odds is None:
+        return ""
+    if odds.stops == 1:
+        steps = decimal_text(odds.expected_steps or Fraction(0))
+        return f"A random run still stops every time, after {steps} steps on average."
+    if odds.stops:
+        return f"A random run stops {percent_text(odds.stops)} of the time and otherwise loops."
+    return "None of them ever stops."
 
 
 def _single_path(ev: Evolution, steps: int, note: str) -> Headline:

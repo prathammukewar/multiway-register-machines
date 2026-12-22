@@ -154,6 +154,9 @@ To work on the site, run `npm install && npm run build` in `web/`, build a
 wheel with `python -m build --wheel`, then run `python scripts/build_site.py`
 and serve `web/dist`. The browser tests in `web/e2e` run on every push.
 
+The site also has [five exercises](https://prathammukewar.github.io/multiway-register-machines/exercises/)
+for a class on nondeterminism, with answers that open as machines.
+
 ## Citing
 
 GitHub's "Cite this repository" button covers the software. For the ideas,

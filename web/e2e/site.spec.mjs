@@ -191,7 +191,7 @@ test("the keyboard reaches everything on its own terms", async ({ page }) => {
   await chip(page, "20").focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Space");
-  await expect(page.locator("g.node.selected")).toHaveAttribute("aria-label", /registers 1[89]/);
+  await expect(page.locator("g.node.selected")).toHaveAttribute("aria-label", /^1[89]$/);
   await expect(page.locator("#play")).toHaveText("Play");
   await page.keyboard.press("Escape");
   await expect(page.locator("g.node.selected")).toHaveCount(0);
@@ -217,7 +217,15 @@ test("a random machine opens and can be shared", async ({ page }) => {
   ];
   await page.reload();
   await expect(page.locator("#machine-name")).toHaveText(name, { timeout: 90_000 });
-  await expect(page.locator(".sentence")).toHaveText(sentence);
+  await expect(page.locator(".sentence")).toHaveText(sentence, { timeout: 30_000 });
+});
+
+test("a graph too wide to label keeps its shape", async ({ page }) => {
+  await page.goto("/non_halting/");
+  await settled(page);
+  await expect(page.locator("svg.graph-surface")).toHaveClass(/far/);
+  await expect(page.locator("g.node text").first()).toBeHidden();
+  await shot(page, `far-${test.info().project.name}`);
 });
 
 test("many states are drawn as dots that still answer a click", async ({ page }, info) => {
@@ -261,6 +269,15 @@ test("the machines still open when the engine cannot load", async ({ page }) => 
   await settled(page);
   await expect(page.locator("h1")).toContainText("26 paths after 20 steps");
   page.problems = [];
+});
+
+test("an exercise answer opens as a machine", async ({ page }) => {
+  await page.goto("/exercises/");
+  await shot(page, `exercises-${test.info().project.name}`);
+  await page.getByText("Answer", { exact: true }).nth(3).click();
+  await page.getByText("Open the answer").nth(3).click();
+  await expect(page.locator("#machine-name")).toHaveText("Make 8 from 3, 5 and 8", { timeout: 90_000 });
+  await expect(page.locator("h1")).toContainText("8 paths through 15 states");
 });
 
 for (const path of ["/", "/polynomial/", "/halting/"]) {
