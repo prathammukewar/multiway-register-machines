@@ -26,3 +26,6 @@ web/e2e/shots/
 web/e2e/test-results/
 web/test-results/
 web/playwright-report/
+web/frames/
+web/demo.mp4
+web/contact.jpg

@@ -4,10 +4,11 @@
  * shared link its own preview. A number after the hash is the machine's
  * slider (`fibonacci/#30`). Anything edited carries the whole machine and
  * its settings in the hash, compressed, so the link reproduces it exactly.
- * `mrm.weblink` writes the same compressed form from Python.
+ * `mrm.weblink` writes the same compressed form from Python. `?view=registers`
+ * opens a machine on another view than its own.
  */
 
-import type { AppState, MachineDoc, RunParams } from "./types.js";
+import type { AppState, MachineDoc, RunParams, View } from "./types.js";
 
 export const DEFAULT_PARAMS: RunParams = {
   mode: "states",
@@ -77,6 +78,12 @@ function checkedState(value: unknown): AppState | null {
 export function isMachineDoc(value: unknown): value is MachineDoc {
   const doc = value as Partial<MachineDoc> | null;
   return doc?.schema === "mrm/machine/1" && Array.isArray(doc.rules);
+}
+
+/** The view an address asks for, if it asks for one. */
+export function readView(href: string): View | null {
+  const view = new URL(href).searchParams.get("view");
+  return view === "graph" || view === "registers" || view === "table" ? view : null;
 }
 
 /** Read an address, given the site's root and the machines it has pages for. */

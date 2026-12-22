@@ -1,0 +1,50 @@
+name: Demo video
+
+# Records web/e2e/demo.mjs as an MP4. Run it by hand from the Actions tab, or
+# change the script; the video is attached to the run.
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["web/e2e/demo.mjs", ".github/workflows/demo.yml"]
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the site
+        run: |
+          python -m pip install --upgrade pip build resvg-py
+          python -m build --wheel
+          (cd web && npm ci && npm run build)
+          python scripts/build_site.py web/dist
+      - name: Install Chromium and ffmpeg
+        working-directory: web
+        run: |
+          npm install --no-save @playwright/test@1.66
+          npx playwright install --with-deps chromium
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Record
+        working-directory: web
+        run: |
+          python3 -m http.server 8321 --directory dist > /dev/null 2>&1 &
+          sleep 1
+          node e2e/demo.mjs frames
+          ffmpeg -hide_banner -loglevel error -framerate 30 -i frames/%05d.jpg \
+            -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart demo.mp4
+          ffmpeg -hide_banner -loglevel error -i demo.mp4 -vf "fps=1/4,scale=640:-1,tile=3x3" -frames:v 1 contact.jpg
+          ls -la demo.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo
+          path: |
+            web/demo.mp4
+            web/contact.jpg
+          retention-days: 30

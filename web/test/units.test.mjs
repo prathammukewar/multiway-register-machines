@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
-import { decodeState, encodeState, machineAddress, readAddress } from "../js/address.js";
+import { decodeState, encodeState, machineAddress, readAddress, readView } from "../js/address.js";
 import { describeRule } from "../js/describe.js";
 import { formatGuard, formatUpdates, parseGuard, parseUpdates } from "../js/editor.js";
 
@@ -28,6 +28,8 @@ test("addresses name a machine, its slider, or a whole state", async () => {
   // Links shared before machines had pages of their own.
   assert.deepEqual(await read("#grid_paths"), { kind: "machine", id: "grid_paths", knob: null });
   assert.equal(machineAddress(ROOT, "fibonacci", 30), `${ROOT}fibonacci/#30`);
+  assert.equal(readView(`${ROOT}fibonacci/?view=registers&embed#30`), "registers");
+  assert.equal(readView(`${ROOT}fibonacci/?view=nonsense`), null);
 
   const state = { doc: DOC, params: PARAMS, preset: null };
   const token = await encodeState(state);

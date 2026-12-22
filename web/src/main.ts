@@ -7,6 +7,7 @@ import {
   isMachineDoc,
   machineAddress,
   readAddress,
+  readView,
   stateAddress,
 } from "./address.js";
 import { CancelledError, EngineClient, type EngineStage } from "./api.js";
@@ -112,7 +113,7 @@ class App {
       canUndo: () => this.undoStack.length > 0,
     });
     this.story = new Story(
-      byId("graph-stack"),
+      byId("story"),
       {
         show: (k, merged, morph) => this.showStoryRun(k, merged, morph),
         setStep: (step) => this.goToStep(step ?? this.lastStep),
@@ -139,14 +140,18 @@ class App {
 
   private async openHere(options: RunOptions): Promise<void> {
     const address = await readAddress(location.href, ROOT, new Set(this.byId.keys()));
-    await this.open(address, options);
+    await this.open(address, options, readView(location.href));
   }
 
-  private async open(address: Address, options: RunOptions): Promise<void> {
+  private async open(
+    address: Address,
+    options: RunOptions,
+    view: View | null = null,
+  ): Promise<void> {
     this.story.end(true);
     if (address.kind === "state") {
       this.adopt(address.state, false);
-      this.setView("graph");
+      this.setView(view ?? "graph");
       await this.evolve(options);
       return;
     }
@@ -158,16 +163,17 @@ class App {
     if (entry.knob && knob !== null) turnKnob(doc, entry.knob, knob);
     const params = { ...DEFAULT_PARAMS, max_steps: entry.max_steps };
     this.adopt({ doc, params, preset: id }, true, knob);
-    this.setView(entry.view);
+    this.setView(view ?? entry.view);
     if (id === "custom") this.editor.setEditing(true);
-    await this.evolve(options);
     if (address.kind === "damaged") {
       this.showBanner(
         "That link is cut short or damaged, so here is the starting machine instead. " +
           "Ask for the link again, or pick a machine from the list.",
         "warning",
       );
+      this.bannerStays = true;
     }
+    await this.evolve(options);
   }
 
   /** Make a machine the current one and fill in everything that describes it. */
@@ -180,6 +186,7 @@ class App {
     this.committed = this.snapshot();
     this.editor.setDocument(state.doc);
     this.editor.setEditing(false);
+    this.bannerStays = false;
     this.hideBanner();
     this.describeMachine();
   }
@@ -326,10 +333,12 @@ class App {
         ? machineAddress(ROOT, this.entry.id, this.knob)
         : await stateAddress(ROOT, this.state),
     );
+    const own = this.pristine && this.entry ? this.entry.view : "graph";
+    if (this.view !== own) url.search = `?view=${this.view}`;
     byId<HTMLAnchorElement>("open-full").href = url.toString();
-    if (EMBED) url.search = location.search;
+    if (EMBED) url.search = url.search ? `${url.search}&embed` : "?embed";
     // The front page stays the front page until something is chosen.
-    const untouched = !push && this.isDefault() && this.knob === null;
+    const untouched = !push && this.isDefault() && this.knob === null && this.view === own;
     if (untouched && this.entry?.id === DEFAULT_MACHINE && location.href.split("#")[0] === ROOT) {
       if (location.hash) history.replaceState(null, "", ROOT);
       return;
@@ -493,7 +502,10 @@ class App {
     const stride = Math.max(1, Math.round(tick / pace));
     this.playTimer = window.setInterval(() => {
       this.goToStep(this.step + stride);
-      if (this.step >= this.lastStep) this.stopPlaying();
+      if (this.step < this.lastStep) return;
+      this.stopPlaying();
+      // The opening ends on the whole picture; pressing Play stays put.
+      if (duration) this.graph.settle();
     }, tick);
     byId("play").textContent = "Pause";
   }
@@ -772,7 +784,7 @@ class App {
 
   private embedCode(): string {
     const url = new URL(location.href);
-    url.search = "?embed";
+    url.search = url.search ? `${url.search}&embed` : "?embed";
     const name = this.state.doc.name ?? "Multiway register machine";
     return (
       `<iframe src="${url.toString()}" width="100%" height="520" loading="lazy" ` +
@@ -819,8 +831,10 @@ class App {
   }
 
   private hideBanner(): void {
-    if (this.stage !== "failed") byId("banner").hidden = true;
+    if (this.stage !== "failed" && !this.bannerStays) byId("banner").hidden = true;
   }
+  /** Set while a message has to outlast the run that follows it. */
+  private bannerStays = false;
 
   // ---- wiring ----
 
@@ -867,7 +881,10 @@ class App {
     });
     click("trace", () => this.traceNext());
     for (const view of ["graph", "registers", "table"] as const) {
-      click(`view-${view}`, () => this.setView(view));
+      click(`view-${view}`, () => {
+        this.setView(view);
+        void this.saveAddress(false);
+      });
     }
     click("zoom-in", () => this.graph.zoomBy(1.25));
     click("zoom-out", () => this.graph.zoomBy(0.8));

@@ -20,6 +20,8 @@ const DOT_PITCH = 13;
 /** Room on the left for the step numbers, which stay put while panning. */
 const GUTTER = 40;
 const READABLE = 0.62;
+/** A graph that is only a little too tall is shrunk to this before it is cropped. */
+const SMALLEST = 0.5;
 export const RULE_SLOTS = 8;
 
 type Point = [number, number];
@@ -373,6 +375,27 @@ export class GraphView {
     this.zoomAt(this.host.clientWidth / 2, this.host.clientHeight / 2, factor);
   }
 
+  /** Glide back to the fitted view, unless someone has taken over. */
+  settle(): void {
+    if (!this.scene || this.userMoved || this.stopMorph) return;
+    const from = { ...this.camera };
+    this.fit();
+    const to = { ...this.camera };
+    if (reducedMotion() || Math.hypot(to.x - from.x, to.y - from.y) < 2) return;
+    const started = performance.now();
+    const scene = this.scene;
+    const tick = (now: number) => {
+      if (this.userMoved || this.scene !== scene) return;
+      const t = Math.min(1, (now - started) / 450);
+      const eased = 1 - (1 - t) ** 3;
+      const blend = (a: number, b: number) => a + (b - a) * eased;
+      this.moveCamera({ x: blend(from.x, to.x), y: blend(from.y, to.y), k: blend(from.k, to.k) });
+      if (t < 1) requestAnimationFrame(tick);
+    };
+    this.moveCamera(from);
+    requestAnimationFrame(tick);
+  }
+
   /** Fit the width, keep labels readable, and start a tall graph at the top. */
   fit(): void {
     if (!this.scene) return;
@@ -383,8 +406,9 @@ export class GraphView {
     const { left, right, top: upper, bottom: lower } = this.scene.bounds;
     const byWidth = (width - GUTTER - 32) / Math.max(right - left, 1);
     const byHeight = (height - 48) / Math.max(lower - upper, 1);
-    const readable = this.scene.dots ? 0 : Math.min(READABLE, byWidth);
-    const k = Math.min(1.1, Math.max(Math.min(byWidth, byHeight), readable));
+    const whole = Math.min(byWidth, byHeight);
+    const readable = this.scene.dots || whole >= SMALLEST ? 0 : Math.min(READABLE, byWidth);
+    const k = Math.min(1.1, Math.max(whole, readable));
     const tall = (lower - upper) * k;
     this.moveCamera({
       k,
@@ -518,7 +542,7 @@ export class GraphView {
     let center = 0;
     if (!onlyPc) {
       const room = String(pc).length * CHAR + 12;
-      const badge = svg("text", { class: "pc", x: left + room / 2 + 2, y: 4 });
+      const badge = svg("text", { class: "pc", x: left + room / 2 + 2, y: 4, "aria-hidden": "true" });
       badge.textContent = String(pc);
       group.append(
         badge,
@@ -526,7 +550,7 @@ export class GraphView {
       );
       center = room / 2;
     }
-    const label = svg("text", { class: "registers", x: center, y: 4 });
+    const label = svg("text", { class: "registers", x: center, y: 4, "aria-hidden": "true" });
     label.textContent = registers.join(", ");
     group.append(label);
     return group;

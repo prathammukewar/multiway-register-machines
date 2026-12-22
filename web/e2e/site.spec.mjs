@@ -155,6 +155,15 @@ test("the registers view shows the article's probability plot", async ({ page },
   await shot(page, `registers-${info.project.name}`);
 });
 
+test("an address can open the probability plot directly", async ({ page }) => {
+  await page.goto("/simple/?view=registers");
+  await settled(page);
+  await expect(page.locator("#registers-host")).toBeVisible();
+  await expect(page).toHaveURL(/\/simple\/\?view=registers$/);
+  await page.click("#view-graph");
+  await expect(page).toHaveURL(/\/simple\/$/);
+});
+
 test("path counts keep every digit", async ({ page }) => {
   await page.goto("/complete_graph/");
   await engineReady(page);
@@ -198,6 +207,7 @@ test("a random machine opens and can be shared", async ({ page }) => {
   await engineReady(page);
   await page.click("#random");
   await expect(page.locator("#machine-name")).toContainText("Random machine");
+  await expect(page.locator(".sentence")).not.toHaveText("6,765 paths through 20 states");
   await expect(page.locator("#tail")).toHaveText(/^after|^through/);
   const [name, sentence] = [
     await page.locator("#machine-name").textContent(),
