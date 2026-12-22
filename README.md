@@ -105,8 +105,8 @@ count for each configuration instead, so 200 steps take a moment.
 
 The article scores a program's complexity from its instructions alone. The
 summary sets the measured growth of the path count beside it. For the halting
-and non-halting machines, which both score 1.4142, the paths really grow by
-1.18 and 1.43 a step.
+and non-halting machines, which both score 1.4142, each step really
+multiplies the paths by about 1.18 and 1.43.
 
 `path_at` gives any path by number, `branchial_graph` joins states that split
 from the same parent, and `causal_analysis` tells apart the two reasons that

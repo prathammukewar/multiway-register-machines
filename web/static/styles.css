@@ -338,7 +338,7 @@ h1 { font: inherit; }
 
 /* Too small to read: keep the shape, drop the lettering. */
 .far .node text, .far .node .rule, .far .head { display: none; }
-.far .node .chip { fill: var(--text); stroke-width: 0; }
+.far .node .chip { fill: var(--secondary); stroke-width: 0; }
 .far .node.selected .chip { fill: var(--accent); }
 .far .edge .line { stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .far .edge.route .line, .far .edge.touching .line { stroke-width: 2px; }
@@ -496,6 +496,7 @@ body:not(.ready) .below { visibility: hidden; }
 .reading .opening { margin-top: 16px; font-size: 18px; line-height: 28px; color: var(--secondary); }
 .reading section { margin-top: 48px; }
 .reading h2 { font-size: 20px; line-height: 28px; }
+.reading main a { text-decoration-color: currentColor; }
 .reading section p { margin-top: 12px; text-wrap: pretty; }
 .reading details { margin-top: 16px; padding: 12px 16px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--card); }
 .reading summary { cursor: pointer; font-weight: 500; }

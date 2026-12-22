@@ -113,10 +113,10 @@ EXERCISES = (
         " 1.4142. Compare the path growth per step under Numbers. Which rule makes the"
         " difference, and why does the score miss it?",
         "halting",
-        "Only instruction 6 differs. In the first machine every path that reaches it ends, and the"
-        " count grows by 1.18 a step. In the second those paths go back to 1, and the count grows"
-        " by 1.43. The score looks at each instruction once and never asks how often paths arrive"
-        " there.",
+        "Only instruction 6 differs. In the first machine every path that reaches it ends, and each"
+        " step multiplies the count by about 1.18. In the second those paths go back to 1, and"
+        " each step multiplies it by about 1.43. The score looks at each instruction once and"
+        " never asks how often paths arrive there.",
         MachineDocument(EVEN, "Is it even?", None, Config(1, (0,))),
         "",
     ),
