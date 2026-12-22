@@ -35,7 +35,9 @@ without Mathematica.
 </tr>
 </table>
 
-Every machine in the article has a page too, including the
+Every machine in the article has a page too
+([here they are, figure by figure](https://github.com/prathammukewar/multiway-register-machines/blob/main/docs/article-figures.md)),
+including the
 [halting](https://prathammukewar.github.io/multiway-register-machines/halting/) and
 [non-halting](https://prathammukewar.github.io/multiway-register-machines/non_halting/) pair,
 the [polynomial](https://prathammukewar.github.io/multiway-register-machines/polynomial/),

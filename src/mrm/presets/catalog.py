@@ -99,7 +99,7 @@ CATALOG = (
     CatalogEntry(
         "simple",
         "paper",
-        max_steps=24,
+        max_steps=25,
         try_next=(
             "Compare two figures under Numbers. The article's complexity score is 1.19, and "
             "the paths really multiply by 1.22 at each step."

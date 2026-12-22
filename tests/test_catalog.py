@@ -60,7 +60,7 @@ def test_text_reads_like_a_person_wrote_it():
         ("collatz", "40 paths after 40 steps, through 121 states"),
         ("collatz_reverse", "3 paths after 120 steps, through 216 states"),
         ("single_way", "One path still going after 20 steps"),
-        ("simple", "129 paths after 24 steps, through 125 states"),
+        ("simple", "156 paths after 25 steps, through 134 states"),
         ("complete_graph", "1,024 paths after 10 steps, through 30 states"),
         ("polynomial", "One path that stops after 253 steps"),
         ("collatz_forward", "One path into a loop of 34 states after 111 steps"),
@@ -117,7 +117,7 @@ class TestSuggestions:
 
     def test_simple_grows_a_little_faster_than_its_complexity(self):
         doc = json.dumps(machine_to_json(load_preset("simple")))
-        payload, _ = run(doc, json.dumps({**DEFAULT_PARAMS, "max_steps": 24}))
+        payload, _ = run(doc, json.dumps({**DEFAULT_PARAMS, "max_steps": 25}))
         assert round(float(payload["complexity"]), 2) == 1.19
         assert round(float(payload["growth"]), 2) == 1.22
         # OEIS A079398: a(n) = a(n - 3) + a(n - 4), as the headline's note says.
