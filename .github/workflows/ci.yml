@@ -36,6 +36,15 @@ jobs:
   site:
     # The page in real browsers, with a real mouse and the real engine.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { setup: desktop, browser: chromium }
+          - { setup: dark, browser: chromium }
+          - { setup: phone, browser: chromium }
+          - { setup: firefox, browser: firefox }
+          - { setup: safari, browser: webkit }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -59,18 +68,18 @@ jobs:
           PYTHON: python
       - name: Assemble the site
         run: python scripts/build_site.py web/dist
-      - name: Install browsers
+      - name: Install the browser
         working-directory: web
         run: |
-          npm install --no-save @playwright/test@1.56 @axe-core/playwright@4.10
-          npx playwright install --with-deps chromium firefox webkit
+          npm install --no-save @playwright/test@1.66 @axe-core/playwright@4.14
+          npx playwright install --with-deps ${{ matrix.browser }}
       - name: Use the page
         working-directory: web
-        run: npx playwright test -c e2e
+        run: npx playwright test -c e2e --project ${{ matrix.setup }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.setup }}
           path: |
             web/e2e/shots
             web/dist/cards/fibonacci.png
