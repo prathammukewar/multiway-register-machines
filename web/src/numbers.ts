@@ -19,6 +19,7 @@ const TIPS = {
 export function renderNumbers(
   host: HTMLElement,
   run: RunOk,
+  onlyPc: boolean,
   select: (node: number) => void,
 ): void {
   const { evolution } = run;
@@ -29,7 +30,7 @@ export function renderNumbers(
     facts.append(
       h("div", {},
         h("dt", { text: name, tip }),
-        h("dd", {}, exact ? h("span", { class: "exact", text: exact }) : null, value),
+        h("dd", {}, value, exact ? h("span", { class: "exact", text: exact }) : null),
       ),
     );
   for (const { label, share, exact } of run.odds ?? []) {
@@ -67,7 +68,7 @@ export function renderNumbers(
       const [, pc, registers] = node;
       list.append(
         h("li", {},
-          button(`${pc} | ${registers.join(", ")}`, () => select(Number(id)), {
+          button(`${registers.join(", ")}${onlyPc ? "" : ` at ${pc}`}`, () => select(Number(id)), {
             class: "link", tip: describeEnd(evolution.terminals[id]),
           }),
           h("span", { text: paths }),

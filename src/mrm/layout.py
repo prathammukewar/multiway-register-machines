@@ -1,10 +1,13 @@
 """Deterministic layered layout for evolution graphs.
 
-Sugiyama-style: nodes are ranked by their BFS layer, ordered within each rank
-by a fixed number of median-heuristic sweeps, and placed on a grid with each
-rank centered. There is no randomness and no force simulation; the same
-evolution always yields byte-identical coordinates, which is what lets the
-paper's figures and the web explorer agree pixel for pixel.
+A tree gets the classic drawing in which leaves take successive columns and
+every parent sits centered over its children, so no two branches cross.
+
+Merged graphs are drawn Sugiyama-style: nodes are ranked by their BFS layer,
+ordered within each rank by a fixed number of median-heuristic sweeps, and
+placed on a grid with each rank centered. There is no randomness and no force
+simulation; the same evolution always yields byte-identical coordinates, which
+is what lets the published figures and the web explorer agree.
 """
 
 from __future__ import annotations
@@ -19,7 +22,9 @@ PASSES = 4
 def layered_layout(
     ev: Evolution, *, x_gap: float = 1.0, y_gap: float = 1.0
 ) -> dict[NodeId, tuple[float, float]]:
-    """Coordinates for every node: layer-ranked, median-ordered, centered."""
+    """Coordinates for every node, with its layer as the row."""
+    if ev.mode == "tree":
+        return _tree_layout(ev, x_gap, y_gap)
     rank: dict[NodeId, int] = {}
     for r, layer in enumerate(ev.layers):
         for node in layer:
@@ -56,3 +61,29 @@ def layered_layout(
         for i, node in enumerate(row):
             positions[node] = ((i - offset) * x_gap, r * y_gap)
     return positions
+
+
+def _tree_layout(ev: Evolution, x_gap: float, y_gap: float) -> dict[NodeId, tuple[float, float]]:
+    children: dict[NodeId, list[NodeId]] = {n: [] for n in ev.nodes}
+    for edge in ev.edges:
+        children[edge.src].append(edge.dst)
+    column: dict[NodeId, float] = {}
+    leaves = 0
+    stack = [(root, False) for root in reversed(ev.layers[0] if ev.layers else [])]
+    while stack:
+        node, returning = stack.pop()
+        below = children[node]
+        if returning:
+            column[node] = (column[below[0]] + column[below[-1]]) / 2
+        elif below:
+            stack.append((node, True))
+            stack.extend((child, False) for child in reversed(below))
+        else:
+            column[node] = float(leaves)
+            leaves += 1
+    middle = (leaves - 1) / 2
+    return {
+        node: ((column[node] - middle) * x_gap, row * y_gap)
+        for row, layer in enumerate(ev.layers)
+        for node in layer
+    }

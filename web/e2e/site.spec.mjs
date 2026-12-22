@@ -190,6 +190,7 @@ test("a damaged link says so", async ({ page }) => {
   await page.goto("/#tVLLasMwEPyVRacGnNZ2aQqB9tgv6K2EsJE3sYglGW");
   await expect(page.locator("#banner")).toContainText("cut short or damaged");
   await expect(lead(page)).toHaveText("6,765 paths");
+  page.problems = []; // Firefox logs the cut-off stream itself.
 });
 
 test("a random machine opens and can be shared", async ({ page }) => {
@@ -197,14 +198,13 @@ test("a random machine opens and can be shared", async ({ page }) => {
   await engineReady(page);
   await page.click("#random");
   await expect(page.locator("#machine-name")).toContainText("Random machine");
-  await settled(page);
+  await expect(page.locator("#tail")).toHaveText(/^after|^through/);
   const [name, sentence] = [
     await page.locator("#machine-name").textContent(),
     await page.locator(".sentence").textContent(),
   ];
   await page.reload();
   await expect(page.locator("#machine-name")).toHaveText(name, { timeout: 90_000 });
-  await settled(page);
   await expect(page.locator(".sentence")).toHaveText(sentence);
 });
 
@@ -216,6 +216,7 @@ test("many states are drawn as dots that still answer a click", async ({ page },
   await expect(page.locator("canvas.graph-surface")).toBeVisible();
   await expect(page.locator("#dots-note")).toBeVisible();
   await shot(page, `dots-${info.project.name}`);
+  await page.locator("canvas.graph-surface").scrollIntoViewIfNeeded();
   const box = await page.locator("canvas.graph-surface").boundingBox();
   let hit = false;
   for (let y = 24; y < 140 && !hit; y += 5) {

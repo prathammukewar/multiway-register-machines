@@ -79,8 +79,9 @@ the original leaves behavior implicit, the decision is recorded here.
 
 12. `MRMProbList` is ported as `probability_table`, returning exact
     rationals where the WFR numericizes; the notebook's recorded output for
-    `simpleMRM` at depth 6 is matched exactly. `RulePlot` and `CirclePlot`
-    are pure renderings and belong to the web explorer.
+    `simpleMRM` at depth 6 is matched exactly. `probability_profile` computes
+    the same tables for `MRMProbPlot` from path counts per configuration, not
+    from the list of paths.
 
 13. The reverse Collatz preset works at the value level through loops.
     Single-step updates are additive by design, so doubling and dividing run
@@ -100,3 +101,8 @@ the original leaves behavior implicit, the decision is recorded here.
     notebook; they ship alongside the paper's own machines because their
     closed-form invariants (binomials, Fibonacci path counts, Collatz
     return) give the test suite independent ground truth.
+
+16. Odds from a run that a cap cut short are stated for the steps it covers.
+    The share of random runs that stop within `T` steps is exact as soon as
+    every state closer than `T` steps has been expanded. The odds over all
+    time are not known from a partial graph, so the summaries leave them out.

@@ -220,7 +220,8 @@ def _sample_paths(ev: Evolution) -> dict[str, Any]:
     budget = MAX_SAMPLE_EDGES
     if ways is not None:
         total = sum(ways[root] for root in ev.layers[0])
-        chosen = list(dict.fromkeys((i * 0x9E3779B1 % 2**32) * total >> 32 for i in range(24)))
+        spread = ((i * 0x9E3779B1 + 0x2B7E1516) % 2**32 for i in range(1, SAMPLE_PATHS + 1))
+        chosen = list(dict.fromkeys(part * total >> 32 for part in spread))
         for index in chosen:
             edges = path_at(ev, index)
             budget -= len(edges)

@@ -17,7 +17,9 @@ them with PyPI trusted publishing, so no token is stored in the repository.
 2. On GitHub, under Settings, Environments, create an environment called
    `pypi`. Adding yourself as a required reviewer means every upload waits
    for a click, which is a sensible guard.
-3. On Zenodo, under GitHub settings, switch the repository on. Every
+3. On GitHub, under Settings, General, upload `web/static/social-card.png` as
+   the social preview, so links to the repository show a picture.
+4. On Zenodo, under GitHub settings, switch the repository on. Every
    release after that gets a DOI; paste it into `CITATION.cff` in the
    commented `doi` line and into the README's citation block.
 
@@ -26,8 +28,8 @@ them with PyPI trusted publishing, so no token is stored in the repository.
 1. Bump the version in `src/mrm/_version.py`, `pyproject.toml`, and
    `CITATION.cff` (also update `date-released`).
 2. Add a section to `CHANGELOG.md`.
-3. Run the gate: `ruff check src tests`, `ruff format --check src tests`,
-   `mypy --strict src/mrm`, `pytest`, and `npm run build` inside `web/`.
+3. Push, and wait for the CI run to pass. It covers lint, types, the Python
+   tests on three versions, and the page in five browser setups.
 4. Commit, then tag and push:
 
    ```bash

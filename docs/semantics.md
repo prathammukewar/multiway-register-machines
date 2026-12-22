@@ -121,6 +121,11 @@ available; counts are never silently wrong.
 
 The growth series is the sequence of layer sizes.
 
+On an acyclic graph the complete paths, from an initial node to a terminal,
+are numbered from 0 in depth-first order with edges taken in discovery
+order. Knowing how many ways each node can continue is enough to find the
+path with a given number without listing the ones before it.
+
 ## Causal structure of a path
 
 Fix one path through an evolution and call each rule application along it
@@ -145,13 +150,39 @@ chains, and the longest chain of a path.
 Interpreting each applicable rule of a node as equally probable turns the
 states graph into a Markov chain whose absorbing states are the terminal
 nodes. The package solves this chain exactly over the rationals (linear
-time on the acyclic part; Gaussian elimination per strongly connected
+time on the acyclic part; sparse elimination within each strongly connected
 component otherwise) and reports the absorption probability of each
 terminal, the probability of remaining forever in closed cycles, the mass
 cut off by caps, and, when the run is complete and every trajectory halts,
-the exact expected number of steps. The Wolfram probability tables are the
-transient distributions of the same chain: the pc distribution and the
-register tail distributions of the tree-mode frontier at each depth.
+the exact expected number of steps.
+
+A cap can also interrupt a node after some of its successors have been
+recorded. Such a node has outgoing edges, so it is not a terminal, but its
+probability is still divided among all the rules that apply to it, and the
+share of the unrecorded ones counts as cut off. At most one node per run is
+in this position.
+
+For a truncated run the absorption probabilities depend on the part that was
+not explored. One thing does not. Let `T` be the least depth of a node that
+is cut off or interrupted. Every run of at most `T` steps stays inside the
+explored graph, because it can only leave states of depth below `T`, and all
+of those are fully expanded. So the probability of stopping within `T` steps
+is exact, and that is what the summaries report.
+
+## Path-weighted distributions
+
+The Wolfram probability tables weigh paths and not runs: at depth `t` every
+path of length `t` counts once, whatever choices it passed through. Let
+`N_t(s)` be the number of paths of length `t` ending in configuration `s`.
+Then `N_0` is 1 on the initial configurations, `N_{t+1}(s')` is the sum of
+`N_t(s)` over the rule applications that lead from `s` to `s'`, and the
+table at depth `t` is read off `N_t` divided by its total. The package
+computes it that way, so the cost follows the number of distinct
+configurations and not the number of paths. Its tables equal those of the
+tree-mode frontier at every depth, which is tested.
+
+The path growth per step reported beside the complexity is the total of
+`N_t` to the power `1/t`, at the last step drawn.
 
 ## Determinism
 

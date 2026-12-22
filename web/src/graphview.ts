@@ -19,7 +19,7 @@ const DOT_ROW = 26;
 const DOT_PITCH = 13;
 /** Room on the left for the step numbers, which stay put while panning. */
 const GUTTER = 40;
-const READABLE = 0.72;
+const READABLE = 0.62;
 export const RULE_SLOTS = 8;
 
 type Point = [number, number];

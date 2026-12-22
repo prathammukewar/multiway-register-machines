@@ -85,6 +85,8 @@ class App {
   private busy = false;
   private queued: RunOptions | null = null;
   private storedShown = false;
+  /** Whether a state or path has been opened, so the hint has done its job. */
+  private hintDone = false;
   private stage: EngineStage = "loading-pyodide";
   private failure = "";
 
@@ -117,6 +119,7 @@ class App {
       },
       // The address never changed, so it still says what was open before.
       () => void this.openHere({}),
+      () => this.tellingStory(false),
     );
   }
 
@@ -411,7 +414,7 @@ class App {
     if (this.view === "table") this.renderTable();
     this.editor.setRuleSlots(this.graph.ruleSlots());
     this.renderLegend();
-    renderNumbers(byId("numbers"), run, (node) => {
+    renderNumbers(byId("numbers"), run, this.onlyPc, (node) => {
       this.setView("graph");
       this.goToStep(this.lastStep);
       this.graph.select(node);
@@ -523,6 +526,7 @@ class App {
       byId(`view-${name}`).setAttribute("aria-pressed", String(name === view));
     }
     byId("graph-tools").hidden = view !== "graph";
+    byId("hint").hidden = view !== "graph" || this.hintDone;
     if (view !== "graph") this.closeCard();
     if (view === "table") this.renderTable();
     if (view === "registers") this.registers.paint();
@@ -600,6 +604,7 @@ class App {
     const card = byId("card");
     card.replaceChildren(...content);
     card.hidden = this.story.running;
+    this.hintDone = true;
     byId("hint").hidden = true;
   }
 
@@ -685,6 +690,19 @@ class App {
   }
 
   // ---- the story ----
+
+  private startStory(): void {
+    this.closeCard();
+    this.tellingStory(true);
+    window.scrollTo({ top: 0 });
+    void this.story.start();
+  }
+
+  /** The panels describe the machine that was open, so set them aside. */
+  private tellingStory(on: boolean): void {
+    document.body.classList.toggle("telling", on);
+    for (const id of ["machines", "inspector"]) byId(id).inert = on;
+  }
 
   private async showStoryRun(k: number, merged: boolean, morph: boolean): Promise<void> {
     this.stopPlaying();
@@ -828,7 +846,10 @@ class App {
     });
     window.addEventListener("popstate", () => void this.openHere({}));
 
-    for (const id of ["how", "how-link"]) click(id, () => void this.story.start());
+    for (const id of ["how", "how-link"]) click(id, () => this.startStory());
+    if (window.matchMedia("(pointer: coarse)").matches) {
+      byId("hint").textContent = "Tap a state to see every way of reaching it";
+    }
     byId<HTMLInputElement>("knob-slider").addEventListener("input", (event) =>
       this.turn(Number((event.target as HTMLInputElement).value)),
     );
@@ -890,7 +911,7 @@ class App {
     }
     if (event.metaKey || event.ctrlKey) return;
     // Space and the arrows already mean something on a focused control.
-    if (target?.closest("button, a, summary, input, [role=button], [tabindex='0']:not(#graph-host)")) return;
+    if (target?.closest("button, a, summary, input, [role=button], [tabindex='0']:not(.view-host)")) return;
     if (event.key === " ") {
       event.preventDefault();
       if (!this.story.running) this.togglePlaying();

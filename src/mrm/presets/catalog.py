@@ -63,7 +63,7 @@ CATALOG = (
     CatalogEntry(
         "collatz",
         "start",
-        hook="3n + 1 and n / 2 every time",
+        hook="both rules, every time",
         max_steps=40,
         try_next=(
             "Click a state near the bottom to see every way of reaching it, then switch on "

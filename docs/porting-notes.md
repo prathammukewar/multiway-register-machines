@@ -13,7 +13,7 @@ those notebooks; the parity tests compare against them without loosening.
 | `[prog, depth, init]` (Evolve) | `MRMStatesAtDepth`, `MultiwayRegisterMachineEvolve` | `evolve(machine, init, mode="tree").layers` | ported, golden-tested | Frontier lists with path multiplicity, order preserved. |
 | `["EvolveGraph", prog, depth, init, show]` | `MRMEvolveGraph` | `evolve(machine, init, mode="states")` + `Evolution.simple_edges()` | ported, golden-tested | Node ids in discovery order; WFR drops edge labels, engine keeps them. |
 | `["Complexity", prog]` | `MultiwayRegisterMachineComplexity` | `mrm.complexity(instructions)` | ported, golden-tested | Geometric mean of per-instruction branch means. |
-| `["ProbabilityPlot", prog, depth, init, maxTokens]` | `MRMProbList`, `MultiwayRegisterMachineProbabilityPlot` | `mrm.probability_table(ev, depth, max_value)` | tables ported, tested against the notebook's `MRMProbList` output | Exact rationals instead of machine floats; rendering goes to the web explorer. |
+| `["ProbabilityPlot", prog, depth, init, maxTokens]` | `MRMProbList`, `MultiwayRegisterMachineProbabilityPlot` | `mrm.probability_table(ev, depth, max_value)` | ported, tested against the notebook's `MRMProbList` output | Exact rationals instead of machine floats. `mrm.probability_profile` gives every depth at once and `mrm.figures.probability_plot_svg` draws it; the explorer's registers view is the same plot, live. |
 | `["RulePlot", prog, nreg]` | `MultiwayRegisterMachineRulePlot` | `mrm.figures.rule_plot_svg`, shown in the explorer | ported | Same geometry conventions; success and fail arcs are blue and orange here instead of green and red. `splitInstructions` corresponds to `rules_from_instructions`. |
 | `["CirclePlot", prog, nreg]` | `MultiwayRegisterMachineCirclePlot` | `mrm.figures.circle_plot_svg`, shown in the explorer | ported | Halt targets past the program end are drawn as open dashed nodes; colors as above. |
 
@@ -31,6 +31,25 @@ difference is documented in [ASSUMPTIONS.md](../ASSUMPTIONS.md).
 | `collatzSimulate` (parity oracle) | `builders.collatz_forward_machine()` | oracle expressed as `%==` guard rules; `collatzSequence[101]` reproduced exactly |
 | `fibonacciInstructions` | `builders.fibonacci_instructions()` | ported; first ten odometer values reproduced |
 | `SingleWayRM`, `testInstructions`, `simpleMRM`, `completeGraph`, `haltingMachine`, `nonHaltingMachine` | constants in `mrm.builders` | ported verbatim |
+
+All of these ship as presets as well, run to the depth the article uses where
+it gives one: `single_way`, `five_instructions` (the notebook's
+`testInstructions`), `simple`, `complete_graph`, `halting`, `non_halting`,
+`polynomial`, `collatz`, `collatz_forward`, `fibonacci_paper`, and the
+arithmetic routines `multiply_by_4`, `divide_by_4`, `multiply`, `power`,
+`add` and `subtract`.
+
+What each arithmetic routine leaves behind, for the inputs the tests cover:
+
+| Preset | Starts with | Ends with |
+| --- | --- | --- |
+| `multiply_by_4` | `(x, 0)` | `4x` in register 2 |
+| `divide_by_4` | `(x, 0)` | `floor(x / 4) + 1` in register 2 |
+| `multiply` | `(x, y, 0, 0)` | `xy` in register 4, and `y` back in register 2 |
+| `power` | `(c, x, 0, 0, y)` | `c * x^y` in register 1 |
+| `polynomial` | `(c, x, 0, 0, y)` | `c * x^y + x` in register 1 |
+| `add` | `(x, y)` | `x + y` in register 2 |
+| `subtract` | `(x, y)` with `x <= y` | `y - x` in register 2 |
 
 One quirk worth knowing: the notebook's `divide` compares its default exit
 parameter against the string `"None"` in its last instruction, where every

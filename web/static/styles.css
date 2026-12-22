@@ -240,7 +240,8 @@ input[type="range"] { height: 32px; min-width: 0; }
 /* ---- result ---- */
 
 .stage { display: flex; flex-direction: column; min-height: 0; padding: 20px 24px 12px; }
-.result { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+.result { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
+.result > div { flex: 1 1 480px; min-width: 0; }
 h1 { font: inherit; }
 #machine-name { display: block; color: var(--secondary); }
 .sentence {
@@ -372,19 +373,10 @@ h1 { font: inherit; }
 .story .buttons .quiet { margin-right: auto; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
-.hint {
-  position: absolute;
-  right: 24px;
-  bottom: 12px;
-  color: var(--muted);
-  font-size: 13px;
-  pointer-events: none;
-}
-.registers-host:not([hidden]) ~ .hint, .table-host:not([hidden]) ~ .hint, .story ~ .hint, .hint:has(~ .story) { display: none; }
 .engine {
   position: absolute;
   right: 24px;
-  top: 4px;
+  bottom: 4px;
   z-index: 2;
   display: flex;
   align-items: center;
@@ -393,8 +385,7 @@ h1 { font: inherit; }
   color: var(--muted);
   font-size: 13px;
 }
-body:not(.ready) .engine { left: 0; right: 0; top: 40%; justify-content: center; font-size: 14px; }
-body:not(.ready) .hint { display: none; }
+body:not(.ready) .engine { left: 0; right: 0; bottom: 50%; justify-content: center; font-size: 14px; }
 .spinner {
   width: 12px;
   height: 12px;
@@ -404,8 +395,10 @@ body:not(.ready) .hint { display: none; }
   animation: spin 0.9s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.reach { flex: none; margin-top: 4px; color: var(--muted); font-size: 13px; }
-.reach button { margin-left: 4px; }
+.below { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; flex: none; min-height: 32px; margin-top: 4px; color: var(--muted); font-size: 13px; }
+.below button { margin-left: 4px; }
+body:not(.ready) .below { visibility: hidden; }
+.telling :is(.machines, .inspector, .knob, #how-link, .below, .tools) { opacity: 0.3; pointer-events: none; }
 
 /* ---- inspector ---- */
 
@@ -444,7 +437,7 @@ body:not(.ready) .hint { display: none; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; }
 .facts dt { color: var(--secondary); }
 .facts dd { flex: none; font: 14px/20px var(--mono); text-align: right; }
-.exact { margin-right: 10px; color: var(--muted); font-size: 12px; }
+.exact { display: block; color: var(--muted); font-size: 12px; line-height: 16px; }
 .bars { display: block; width: 100%; height: 56px; }
 .bars rect { fill: var(--bar); }
 .bars .column { fill: transparent; }
@@ -476,7 +469,7 @@ body:not(.ready) .hint { display: none; }
 
 /* ---- embed: only the result and the graph ---- */
 
-.embed :is(.bar, .machines, .inspector, .knob, .hint, #how-link, #note, .zoom, #dots-note) { display: none; }
+.embed :is(.bar, .machines, .inspector, .knob, .below, #how-link, #note, .zoom) { display: none; }
 .embed .shell { grid-template-columns: minmax(0, 1fr); }
 .embed .stage { padding: 12px 16px 8px; }
 .embed .graph-stack { margin-inline: -16px; }
@@ -530,7 +523,15 @@ body:not(.ready) .hint { display: none; }
   .stage { order: 1; }
   .machines { order: 2; }
   .inspector { order: 3; }
-  .result { flex-direction: column; gap: 12px; }
+  .result { flex-direction: column; flex-wrap: nowrap; gap: 12px; }
+  .result > div { flex: none; }
+  /* The graph comes right after the result; its controls sit under it. */
+  .graph-stack { order: 1; }
+  .toolbar { order: 2; }
+  .tools { order: 3; }
+  .legend { order: 4; }
+  .below { order: 5; }
+  .zoom button:not(:last-child) { display: none; }
   .sentence { font-size: 28px; line-height: 32px; }
   .knob { align-self: stretch; padding: 4px 12px; }
   .knob input { flex: 1; width: auto; }
@@ -540,9 +541,9 @@ body:not(.ready) .hint { display: none; }
   .views { width: 100%; }
   .views button { flex: 1; }
   .tools { gap: 4px 12px; }
-  .graph-stack { flex: none; height: 56vh; height: 56svh; min-height: 300px; margin-inline: -16px; }
-  .card, .story { left: 12px; right: 12px; bottom: 8px; max-width: none; }
-  .hint { right: 16px; bottom: 8px; }
+  .graph-stack { flex: none; height: 52vh; height: 52svh; min-height: 300px; margin-inline: -16px; }
+  .card { left: 12px; right: 12px; bottom: 8px; max-width: none; }
+  .story { position: fixed; left: 12px; right: 12px; bottom: 12px; max-width: none; }
   button, .check, input[type="text"] { min-height: 36px; }
   /* Below 16px, phones zoom the page in when a field gets focus. */
   input[type="text"] { font-size: 16px; }

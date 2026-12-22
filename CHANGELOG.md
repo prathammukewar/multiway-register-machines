@@ -4,24 +4,24 @@
 
 First public release.
 
-- Engine: multiway evolution in tree and states modes with step, state, and
-  frontier caps, ported from the Wolfram Function Repository resource
-  `MultiwayRegisterMachine` and pinned to its recorded outputs by golden
-  tests.
-- Analysis: exact path counts with an explicit infinite sentinel and cycle
-  witness, exact absorption probabilities and expected halting time, the
-  full halting-time distribution, branchial graphs, reconvergence, causal
-  data-dependency chains, and a random-machine ensemble study.
-- Models: grid paths, Fibonacci recursion, three Collatz machines, and the
-  paper's own polynomial, Fibonacci, halting, non-halting, and complete
-  graph programs, all shipped as `machine.json` presets.
-- Command line: `mrm run`, `verify`, `path`, `link`, `ensemble`, `export`,
-  and `figure`.
-- Explorer: a static site that runs the same package in the browser through
-  Pyodide, with step playback, selection tracing, rule-colored graphs,
-  hover explanations, a walkthrough, permalinks, embedding, and SVG, PNG,
-  JSON, and Wolfram Language export.
-- Presets draw at once from a run the site build stores (computed by the
-  same `mrm.web.run` the page's worker calls), open by name with short
-  links such as `#fibonacci`, and still open if the Python runtime cannot
-  load. The page works on a phone: the graph comes first at a usable size.
+- The engine evolves multiway register machines as a tree of paths or a graph
+  of merged states, with limits on steps, states and states per step. It is
+  ported from the Wolfram Function Repository resource
+  `MultiwayRegisterMachine` and held to its recorded outputs by golden tests.
+- Path counts are exact at any size, and complete paths can be fetched by
+  number. A count that a loop makes infinite says so and names the loop.
+- Stopping odds, average steps and stopping times come out as exact fractions.
+  For a run cut short by a limit the summary states only the share that stops
+  within the steps drawn.
+- `probability_profile` and `probability_plot_svg` reproduce the article's
+  probability plot at any depth. Rule and circle diagrams are ported as well.
+- Branchial graphs, reconvergence, data dependencies along a path, and a study
+  of random machines.
+- Twenty machines ship as presets, among them every program in the article.
+- Command line: `mrm list`, `run`, `path`, `link`, `export`, `figure`,
+  `ensemble` and `verify`. `--start` replaces the starting configuration.
+- The explorer runs the same package in the browser. Every machine has a page
+  and a link preview of its own. States can be clicked, walked with the arrow
+  keys, traced path by path, merged and split, and edited with undo. Results
+  can be shared as a link, a picture or a live embed, and saved as SVG, PNG,
+  JSON, Wolfram Language or a machine file.

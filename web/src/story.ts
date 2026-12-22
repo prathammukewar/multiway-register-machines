@@ -54,6 +54,8 @@ export class Story {
   constructor(
     private host: HTMLElement,
     private stage: StoryStage,
+    /** Put back whatever was open before the story. */
+    private restore: () => void,
     private onEnd: () => void,
   ) {}
 
@@ -75,7 +77,8 @@ export class Story {
     this.card.remove();
     this.card = null;
     if (this.returnFocus instanceof HTMLElement) this.returnFocus.focus({ preventScroll: true });
-    if (!quietly) this.onEnd();
+    this.onEnd();
+    if (!quietly) this.restore();
   }
 
   step(delta: number): void {

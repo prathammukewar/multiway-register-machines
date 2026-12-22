@@ -47,6 +47,17 @@ def test_layout_is_deterministic_and_layered():
         assert len(set(xs)) == len(xs)
 
 
+def test_tree_layout_never_crosses_branches():
+    ev = evolve(grid_paths_machine(3, 3), Config(1, (0, 0)), mode="tree")
+    at = layered_layout(ev)
+    parent = {edge.dst: edge.src for edge in ev.edges}
+    for layer in ev.layers[1:]:
+        across = sorted(layer, key=lambda n: at[n][0])
+        assert len({at[n][0] for n in layer}) == len(layer)
+        above = [at[parent[n]][0] for n in across]
+        assert above == sorted(above)
+
+
 def test_figures_render_valid_svg(tmp_path):
     written = make_figure("all", tmp_path)
     assert len(written) >= len(FIGURES)

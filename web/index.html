@@ -120,22 +120,24 @@
     <ul id="legend" class="legend" aria-label="Rules by color"></ul>
 
     <div class="graph-stack" id="graph-stack">
-      <div id="graph-host" class="graph-host" tabindex="0" role="group"
+      <div id="graph-host" class="graph-host view-host" tabindex="0" role="group"
            aria-label="Graph of states. Drag or scroll to move, pinch or hold Control and scroll to zoom. Tab to a state, then use the arrow keys to walk."></div>
-      <div id="registers-host" class="registers-host" hidden></div>
-      <div id="table-host" class="table-host" hidden></div>
+      <div id="registers-host" class="registers-host view-host" tabindex="0" role="region" aria-label="Registers over time" hidden></div>
+      <div id="table-host" class="table-host view-host" tabindex="0" role="region" aria-label="Table of states" hidden></div>
       <section id="card" class="card" aria-live="polite" hidden></section>
       <p id="engine" class="engine" role="status">
         <span class="spinner" aria-hidden="true"></span><span id="engine-text">Loading</span>
         <button type="button" id="stop" class="plain" hidden>Stop</button>
       </p>
-      <p id="hint" class="hint">Click a state to see every way of reaching it</p>
     </div>
-    <p id="reach" class="reach" hidden></p>
-    <p id="dots-note" class="reach" hidden>There are too many states to label, so they are drawn as dots. A smaller machine or fewer steps brings the labels back.</p>
+    <div class="below">
+      <p id="reach" hidden></p>
+      <p id="dots-note" hidden>There are too many states to label, so they are drawn as dots. A smaller machine or fewer steps brings the labels back.</p>
+      <p id="hint">Click a state to see every way of reaching it</p>
+    </div>
   </section>
 
-  <aside class="inspector" aria-label="Machine and numbers">
+  <aside class="inspector" id="inspector" aria-label="Machine and numbers">
     <section>
       <h2>This machine</h2>
       <p id="description">{{ABOUT}}</p>
