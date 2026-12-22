@@ -1,50 +1,62 @@
-/** Plain-English readings of rules, conditions, and terminal kinds. These
- * feed tooltips and the selected-state card, so they should read as a
- * sentence rather than as syntax. */
+/** Plain-English readings of rules, conditions and endings. They feed the
+ * rule list, hover cards and the selected-state card, so each one should read
+ * as a sentence and not as syntax. */
 
-import type { ConditionJson, RuleJson, UpdateJson } from "./types.js";
-
-const COMPARISON: Record<string, string> = {
-  ">": "is more than",
-  ">=": "is at least",
-  "==": "equals",
-  "<": "is less than",
-};
+import type { ConditionJson, EndKind, RuleJson, UpdateJson } from "./types.js";
 
 export function describeCondition(condition: ConditionJson): string {
-  if (condition.op === "%==") {
-    return `r${condition.reg} mod ${condition.modulus ?? "?"} is ${condition.value}`;
+  const { reg, op, value, modulus } = condition;
+  if (op === "%==") {
+    if (modulus === 2) return `r${reg} is ${value === 0 ? "even" : "odd"}`;
+    return `r${reg} leaves ${value} when divided by ${modulus ?? "?"}`;
   }
-  return `r${condition.reg} ${COMPARISON[condition.op] ?? condition.op} ${condition.value}`;
+  if (op === "==") return value === 0 ? `r${reg} is empty` : `r${reg} is ${value}`;
+  if (op === "<") return `r${reg} is below ${value}`;
+  if (op === ">" && value === 0) return `r${reg} is not empty`;
+  return `r${reg} is at least ${op === ">" ? value + 1 : value}`;
 }
 
 export function describeUpdate(update: UpdateJson): string {
   const amount = Math.abs(update.delta);
-  if (update.delta < 0) return `take ${amount} from r${update.reg}`;
-  return `add ${amount} to r${update.reg}`;
+  return update.delta < 0 ? `take ${amount} from r${update.reg}` : `add ${amount} to r${update.reg}`;
 }
 
-/** One sentence: where the rule fires, what it needs, what it does, where it goes. */
-export function describeRule(rule: RuleJson): string {
-  const guard = rule.guard.length
-    ? `when ${rule.guard.map(describeCondition).join(" and ")}`
-    : "with no condition";
-  const effect = rule.updates.length
-    ? rule.updates.map(describeUpdate).join(", ")
-    : "leave the registers alone";
-  const move =
-    rule.pc_to === rule.pc_from ? `stay at pc ${rule.pc_to}` : `jump to pc ${rule.pc_to}`;
-  return `At pc ${rule.pc_from}, ${guard}: ${effect}, then ${move}.`;
+function listed(parts: string[]): string {
+  if (parts.length < 2) return parts.join("");
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 }
 
-export function describeTerminal(kind: "halt" | "stuck" | "cutoff" | undefined): string {
+/** What a rule does, as one sentence. `onlyPc` drops the instruction numbers
+ * when the machine has just one, since they would never change. */
+export function describeRule(rule: RuleJson, onlyPc = false): string {
+  const moves = rule.updates.map(describeUpdate);
+  if (!onlyPc) {
+    const target = rule.pc_to === rule.pc_from ? `stay at ${rule.pc_to}` : `go to ${rule.pc_to}`;
+    moves.push(target);
+  }
+  const action = listed(moves) || "change nothing";
+  const when = listed(rule.guard.map(describeCondition));
+  const sentence = [
+    onlyPc ? "" : `At instruction ${rule.pc_from}, `,
+    when ? `if ${when}, ` : "",
+    action,
+  ].join("");
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+/** Whether every rule starts and ends at the same instruction. */
+export function hasOnePc(rules: RuleJson[], start: number): boolean {
+  return rules.every((rule) => rule.pc_from === start && rule.pc_to === start);
+}
+
+export function describeEnd(kind: EndKind | undefined): string {
   switch (kind) {
     case "halt":
-      return "Halted: this pc is a halting counter, so the run stops here.";
+      return "The path ends here, past the last instruction";
     case "stuck":
-      return "Stuck: no rule can fire from this configuration.";
+      return "The path ends here, because no rule applies";
     case "cutoff":
-      return "Cut off: the cap stopped the run here, so the evolution continues past this chip.";
+      return "The path goes on, but the depth setting stops the drawing here";
     default:
       return "";
   }
@@ -54,6 +66,6 @@ export function registersText(registers: number[]): string {
   return registers.map((value, index) => `r${index + 1} = ${value}`).join(", ");
 }
 
-export function plural(count: number, noun: string, pluralNoun = `${noun}s`): string {
-  return `${count} ${count === 1 ? noun : pluralNoun}`;
+export function plural(count: number, noun: string): string {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
 }

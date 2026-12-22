@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -23,12 +26,57 @@ jobs:
           pip install -e ".[dev]"
       - name: Lint
         run: |
-          ruff check src tests
-          ruff format --check src tests
+          ruff check src tests scripts
+          ruff format --check src tests scripts
       - name: Type check
         run: mypy --strict src/mrm
       - name: Test
         run: pytest --cov=mrm --cov-report=term-missing
+
+  site:
+    # The page in real browsers, with a real mouse and the real engine.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the engine wheel
+        run: |
+          python -m pip install --upgrade pip build resvg-py
+          pip install -e .
+          python -m build --wheel
+      - name: Compile the page and check its logic
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          npm test
+        env:
+          PYTHON: python
+      - name: Assemble the site
+        run: python scripts/build_site.py web/dist
+      - name: Install browsers
+        working-directory: web
+        run: |
+          npm install --no-save @playwright/test@1.56 @axe-core/playwright@4.10
+          npx playwright install --with-deps chromium firefox webkit
+      - name: Use the page
+        working-directory: web
+        run: npx playwright test -c e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: |
+            web/e2e/shots
+            web/dist/cards/fibonacci.png
+            web/dist/cards/polynomial.png
+            web/dist/cards/non_halting.png
+          retention-days: 14
 
   build:
     runs-on: ubuntu-latest

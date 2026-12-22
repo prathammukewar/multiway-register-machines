@@ -33,6 +33,7 @@ class CatalogEntry:
     group: str
     max_steps: int = 60
     view: View = "graph"
+    hook: str = ""  # a few words under the name in the machine list
     try_next: str = ""
     knob: Knob | None = None
 
@@ -48,18 +49,21 @@ CATALOG = (
     CatalogEntry(
         "fibonacci",
         "start",
+        hook="6,765 paths, 20 states",
         try_next="Drag k up to 30. That adds ten states, and the paths go from 6,765 to 832,040.",
         knob=Knob("k", 3, 40, register=1),
     ),
     CatalogEntry(
         "grid_paths",
         "start",
+        hook="20 paths, 16 states",
         try_next="Drag the size up to 8. There are now 12,870 paths, which is C(16, 8).",
         knob=Knob("size", 1, 8),
     ),
     CatalogEntry(
         "collatz",
         "start",
+        hook="3n + 1 and n / 2 every time",
         max_steps=40,
         try_next=(
             "Click a state near the bottom to see every way of reaching it, then switch on "
@@ -69,6 +73,7 @@ CATALOG = (
     CatalogEntry(
         "collatz_reverse",
         "start",
+        hook="numbers that fall to 1",
         max_steps=120,
         try_next="Set the depth to 200. Four more numbers appear: 20, 12, 24 and 40.",
     ),

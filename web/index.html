@@ -1,237 +1,201 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-root="{{ROOT}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Multiway Register Machine Explorer</title>
-<meta name="description"
-      content="Every path a nondeterministic register machine can take, drawn and counted in your browser: evolution graphs, exact path counts, and halting probabilities.">
-<link rel="canonical" href="https://prathammukewar.github.io/multiway-register-machines/">
-<meta name="theme-color" content="#2a78d6">
-<link rel="icon" type="image/svg+xml" href="static/favicon.svg">
-<link rel="apple-touch-icon" href="static/apple-touch-icon.png">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<link rel="canonical" href="{{URL}}">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fafafa">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141415">
+<link rel="icon" type="image/svg+xml" href="{{ROOT}}static/favicon.svg">
+<link rel="apple-touch-icon" href="{{ROOT}}static/apple-touch-icon.png">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Multiway Register Machine Explorer">
-<meta property="og:title" content="Multiway Register Machine Explorer">
-<meta property="og:description"
-      content="Every path a nondeterministic register machine can take, drawn and counted in your browser. Evolution graphs, exact path counts, halting probabilities.">
-<meta property="og:url" content="https://prathammukewar.github.io/multiway-register-machines/">
-<meta property="og:image" content="https://prathammukewar.github.io/multiway-register-machines/static/social-card.png">
+<meta property="og:site_name" content="Multiway register machines">
+<meta property="og:title" content="{{TITLE}}">
+<meta property="og:description" content="{{DESCRIPTION}}">
+<meta property="og:url" content="{{URL}}">
+<meta property="og:image" content="{{CARD}}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A multiway evolution graph next to the explorer's name">
+<meta property="og:image:alt" content="{{CARD_ALT}}">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Multiway Register Machine Explorer">
-<meta name="twitter:description"
-      content="Every path a nondeterministic register machine can take, drawn and counted in your browser.">
-<meta name="twitter:image" content="https://prathammukewar.github.io/multiway-register-machines/static/social-card.png">
+<meta name="twitter:title" content="{{TITLE}}">
+<meta name="twitter:description" content="{{DESCRIPTION}}">
+<meta name="twitter:image" content="{{CARD}}">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
   "@type": "WebApplication",
-  "name": "Multiway Register Machine Explorer",
-  "url": "https://prathammukewar.github.io/multiway-register-machines/",
+  "name": "Multiway register machines",
+  "url": "{{SITE}}",
   "applicationCategory": "EducationalApplication",
   "operatingSystem": "Any",
   "browserRequirements": "Requires JavaScript and WebAssembly",
-  "description": "Every path a nondeterministic register machine can take, drawn and counted in the browser: evolution graphs, exact path counts, and halting probabilities.",
+  "description": "Register machines that take every branch at once, drawn as graphs and counted exactly in the browser.",
   "author": {"@type": "Person", "name": "Pratham Mukewar"},
   "license": "https://opensource.org/licenses/MIT",
   "isBasedOn": "https://community.wolfram.com/groups/-/m/t/3499350",
   "sameAs": "https://github.com/prathammukewar/multiway-register-machines"
 }
 </script>
-<link rel="stylesheet" href="static/styles.css">
+<link rel="preload" href="{{ROOT}}static/fonts/sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{ROOT}}static/styles.css">
 </head>
 <body>
 <a class="skip-link" href="#graph-host">Skip to the graph</a>
-<header class="topbar">
-  <div class="brand">
-    <svg width="34" height="34" viewBox="0 0 26 26" aria-hidden="true">
-      <g fill="none" stroke="#2a78d6" stroke-width="1.8">
-        <line x1="13" y1="6" x2="6" y2="19"/>
-        <line x1="13" y1="6" x2="20" y2="19"/>
-        <line x1="6" y1="19" x2="20" y2="19"/>
-      </g>
-      <circle cx="13" cy="5" r="3.4" fill="#2a78d6"/>
-      <circle cx="5.5" cy="20" r="3.4" fill="#eb6834"/>
-      <circle cx="20.5" cy="20" r="3.4" fill="#eda100"/>
+
+<header class="bar">
+  <a class="brand" href="{{ROOT}}">
+    <svg viewBox="0 0 28 20" width="28" height="20" aria-hidden="true">
+      <rect class="mark-box" x="1" y="4" width="12" height="12" rx="2.5"/>
+      <path class="mark-ink" d="M 5.2 6.9 L 10 10 L 5.2 13.1 z"/>
+      <path class="mark-line" d="M 13 10 C 18 10, 17 4, 22 4 M 13 10 C 18 10, 17 16, 22 16"/>
+      <path class="mark-ink" d="M 21.5 1.4 L 26.5 4 L 21.5 6.6 z M 21.5 13.4 L 26.5 16 L 21.5 18.6 z"/>
     </svg>
-    <div class="masthead-text">
-      <h1>Multiway Register Machine Explorer</h1>
-      <p class="tagline">
-        Watch a register machine take every path at once. Evolution graphs,
-        exact path counts, and halting odds, computed in your browser by the
-        <a href="https://github.com/prathammukewar/multiway-register-machines"
-           data-tip="The same Python package the paper uses, running here through Pyodide. Nothing is reimplemented in JavaScript.">paper's own Python engine</a>.
-      </p>
-    </div>
-  </div>
-  <nav class="top-links" aria-label="Project links">
-    <a href="#" id="tour-button" class="tour-link"
-       data-tip="A one-minute walkthrough of the page. Hover anything afterwards for details.">show me around</a>
-    <a href="https://community.wolfram.com/groups/-/m/t/3499350"
-       data-tip="The write-up this explorer accompanies, on Wolfram Community.">the article</a>
-    <a href="https://resources.wolframcloud.com/FunctionRepository/resources/MultiwayRegisterMachine/"
-       data-tip="The original Wolfram Function Repository implementation the engine was ported from.">WFR original</a>
-    <a href="https://github.com/prathammukewar/multiway-register-machines"
-       data-tip="Python package, tests, and this site, on GitHub.">source</a>
+    <span>Multiway register machines</span>
+  </a>
+  <p class="tagline">Programs that take every branch at once</p>
+  <nav aria-label="About this project">
+    <button type="button" id="how" class="nav">How it works</button>
+    <a href="https://community.wolfram.com/groups/-/m/t/3499350">Article</a>
+    <a href="https://github.com/prathammukewar/multiway-register-machines">Code</a>
   </nav>
 </header>
 
-<div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
+<p id="banner" class="banner" role="status" aria-live="polite" hidden></p>
 
-<main class="panes">
-  <section class="pane pane-editor" aria-label="Machine editor">
-    <h2>Machine</h2>
-    <label class="preset-row" id="preset-row"
-           data-tip="Ready-made machines, each showing one phenomenon. Picking one replaces the rules below and re-runs.">
-      <span>Preset</span>
-      <select id="preset-select" aria-label="Preset machine"></select>
-    </label>
-    <div id="preset-about">
-      <p id="preset-description" class="muted small"></p>
-      <p id="preset-try" class="try-hint" hidden></p>
+<main class="shell">
+  <nav class="machines" id="machines" aria-label="Machines">
+{{MACHINES}}
+    <div class="own">
+      <button type="button" id="random">Random machine</button>
+      <button type="button" id="open-file" class="plain">Open a file</button>
+      <input id="file" type="file" accept=".json,application/json" aria-label="Machine file" hidden>
     </div>
-    <div id="editor-host"></div>
-    <details id="diagrams" hidden>
-      <summary data-tip="The program drawn the way the paper draws it, as instruction boxes and as a control circle.">Program diagrams</summary>
-      <p class="muted small">Boxes are instructions, shaded by the register
-      they touch, with an arrow marker for increment or decrement. Blue arcs
-      are success branches and orange arcs are fail branches. The circle
-      shows the same program as a control graph.</p>
-      <div id="diagram-host" class="diagram-host"></div>
-    </details>
-    <p class="button-row">
-      <button id="import-button" class="quiet"
-              data-tip="Load a machine.json file saved from the Python package or exported from here.">import machine.json</button>
-      <input id="import-file" type="file" accept=".json,application/json" aria-label="Choose a machine.json file" hidden>
-    </p>
-    <h2>Evolution</h2>
-    <div class="controls-grid">
-      <label data-tip="States mode merges configurations that coincide, giving a graph. Tree mode keeps every path separate, so it grows fast.">
-        <span>Mode</span>
-        <select id="mode-select" aria-describedby="mode-hint">
-          <option value="states">states (merge)</option>
-          <option value="tree">tree (all paths)</option>
-        </select>
+  </nav>
+
+  <section class="stage" aria-label="Result">
+    <div class="result">
+      <div>
+        <h1>
+          <span id="machine-name">{{NAME}}</span>
+          <span class="sentence"><span id="lead">{{LEAD}}</span> <span id="tail">{{TAIL}}</span></span>
+        </h1>
+        <p id="note">{{NOTE}}</p>
+        <button type="button" id="how-link" class="link">How does that work?</button>
+      </div>
+      <label class="knob" id="knob" hidden>
+        <span id="knob-label">k</span>
+        <input id="knob-slider" type="range">
+        <output id="knob-value" for="knob-slider"></output>
       </label>
-      <label data-tip="How many steps to evolve before stopping. Each step fires one rule along every path."><span>Max steps</span>
-        <input id="max-steps" type="text" inputmode="numeric" size="6" value="60"></label>
-      <label data-tip="Stop once this many distinct states have been found. Keeps a runaway machine from freezing the page."><span>Max states</span>
-        <input id="max-states" type="text" inputmode="numeric" size="8" value="20000"></label>
-      <label data-tip="Stop if a single step would hold more states than this. Tree mode hits it first."><span>Max frontier</span>
-        <input id="max-frontier" type="text" inputmode="numeric" size="8" value="10000"></label>
     </div>
-    <p id="mode-hint" class="muted small">
-      Changing any setting re-runs the machine. The caps stop a run that
-      would otherwise go on forever; a banner tells you when one fires.
-    </p>
-    <div class="button-row">
-      <button id="run-button" data-tip="Run the machine again with the current rules and settings.">run</button>
-      <button id="cancel-button" class="quiet" disabled
-              data-tip="Stop a run that is taking too long. The engine restarts in a second or two.">cancel</button>
-    </div>
-  </section>
 
-  <section class="pane pane-graph" id="graph-pane" aria-label="Evolution graph">
-    <div class="graph-toolbar">
-      <button id="play-button"
-              data-tip="Reveal the evolution one step at a time. The space bar does the same.">play</button>
-      <input id="step-slider" type="range" min="0" max="0" value="0"
-             aria-label="Visible evolution step"
-             data-tip="Drag to show the evolution up to a given step. The arrow keys move it one step.">
-      <span id="step-readout" aria-live="polite">step 0 / 0</span>
-      <label class="toggle"
-             data-tip="Draw dashed ties between states in the current step that share a parent: the paper's branchial graph.">
-        <input id="branchial-toggle" type="checkbox"> branchial</label>
-      <label class="toggle" data-tip="List every state as text below the graph. Click a row to select it.">
-        <input id="table-toggle" type="checkbox"> table view</label>
-      <span class="zoom-group" role="group" aria-label="Zoom">
-        <button id="zoom-out" class="quiet" aria-label="Zoom out" data-tip="Zoom out (minus key with the graph focused)">&minus;</button>
-        <button id="zoom-in" class="quiet" aria-label="Zoom in" data-tip="Zoom in (plus key with the graph focused)">+</button>
-        <button id="zoom-fit" class="quiet" aria-label="Fit the whole graph" data-tip="Fit the graph to the pane (0 key with the graph focused)">fit</button>
+    <div class="toolbar">
+      <button type="button" id="play" class="primary">Play</button>
+      <input id="step-slider" type="range" min="0" max="0" value="0" aria-label="Step">
+      <span id="step-readout" class="readout">Step 0 of 0</span>
+      <div class="views" role="group" aria-label="View">
+        <button type="button" id="view-graph" aria-pressed="true">Graph</button>
+        <button type="button" id="view-registers" aria-pressed="false"
+                data-tip="Each register over time. For a machine that branches this is the article's probability plot.">Registers</button>
+        <button type="button" id="view-table" aria-pressed="false">Table</button>
+      </div>
+    </div>
+
+    <div class="tools" id="graph-tools">
+      <button type="button" id="trace" data-tip="Light up one path from start to end. Press again for a different one.">Trace a path</button>
+      <label class="check" data-tip="Turn this off to draw every path separately, with a box for each step it takes.">
+        <input id="merge" type="checkbox" checked> Merge equal states</label>
+      <label class="check" data-tip="Join states at this step that come from the same parent. The article's line of work calls this the branchial graph.">
+        <input id="branchial" type="checkbox"> Branchial ties</label>
+      <span class="zoom" role="group" aria-label="Zoom">
+        <button type="button" id="zoom-out" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        <button type="button" id="zoom-fit" data-tip="Show the whole width again">Fit</button>
       </span>
-      <a id="open-full" class="open-full" href="./" target="_blank" rel="noopener"
-         data-tip="Open this machine in the full explorer, with the editor and statistics.">open the full explorer</a>
+      <a id="open-full" class="open-full" href="{{SITE}}" target="_blank" rel="noopener">Open in the explorer</a>
     </div>
-    <ul id="rule-legend" class="legend rule-legend" aria-label="Rules by color" hidden></ul>
-    <div id="graph-host" class="graph-host" tabindex="0"
-         aria-label="Evolution graph. Drag to pan, scroll or use the zoom buttons to zoom. Hover a chip or arrow for details.">
-      <div id="engine-status" class="engine-status" role="status">
-        <div class="loading-card">
-          <div class="spinner" aria-hidden="true"></div>
-          <p class="loading-title" id="loading-title">Starting the engine</p>
-          <ol class="loading-steps">
-            <li data-stage="loading-pyodide">Download the Python runtime (about 6 MB, kept for next time)</li>
-            <li data-stage="loading-engine">Install the mrm package</li>
-            <li data-stage="working">Evolve the first machine</li>
-          </ol>
-          <p id="loading-detail" class="loading-detail"></p>
-          <p class="muted small">Everything runs in your browser. Nothing is sent anywhere.</p>
-        </div>
-      </div>
-      <div id="engine-busy" class="engine-busy" role="status" hidden
-           data-tip="The graph already on screen was computed ahead of time by the same Python code. Editing starts working once the runtime has loaded: about 5 MB, kept for next time.">
-        <span class="spinner-small" aria-hidden="true"></span><span id="engine-busy-text">evolving</span>
-      </div>
+    <ul id="legend" class="legend" aria-label="Rules by color"></ul>
+
+    <div class="graph-stack" id="graph-stack">
+      <div id="graph-host" class="graph-host" tabindex="0" role="group"
+           aria-label="Graph of states. Drag or scroll to move, pinch or hold Control and scroll to zoom. Tab to a state, then use the arrow keys to walk."></div>
+      <div id="registers-host" class="registers-host" hidden></div>
+      <div id="table-host" class="table-host" hidden></div>
+      <section id="card" class="card" aria-live="polite" hidden></section>
+      <p id="engine" class="engine" role="status">
+        <span class="spinner" aria-hidden="true"></span><span id="engine-text">Loading</span>
+        <button type="button" id="stop" class="plain" hidden>Stop</button>
+      </p>
+      <p id="hint" class="hint">Click a state to see every way of reaching it</p>
     </div>
-    <ul class="legend" aria-label="Legend">
-      <li tabindex="0" data-tip="The badge is the program counter; the numbers after it are the register values."><span class="swatch swatch-state"></span>a configuration: pc, then registers</li>
-      <li tabindex="0" data-tip="Gold chips are terminal: the machine halted at a halting pc, or no rule could fire."><span class="swatch swatch-halt"></span>nowhere left to go</li>
-      <li tabindex="0" data-tip="After you click a chip: every state that can reach it."><span class="swatch swatch-ancestor"></span>ancestors of the selected state</li>
-      <li tabindex="0" data-tip="After you click a chip: every state it can reach."><span class="swatch swatch-descendant"></span>its descendants</li>
-      <li tabindex="0" data-tip="The fewest rule firings from the start to the selected chip."><span class="swatch swatch-path"></span>shortest way to reach it</li>
-      <li tabindex="0" data-tip="Dashed links between states in the same step that share a parent. Turn them on with the branchial toggle."><span class="swatch swatch-branchial"></span>branchial ties</li>
-    </ul>
-    <details id="help" class="help">
-      <summary>How to read this</summary>
-      <p>Each chip is one configuration of the machine, written as the program
-      counter and then the register values. An arrow is one rule firing, and
-      its color and label say which rule. The rows are steps: everything in a
-      row was first reached at that step, so the play button and the slider
-      show the evolution unfolding in time.</p>
-      <p>Hover a chip or an arrow for details. Click a chip to see where it
-      came from and where it leads. Drag to pan, scroll to zoom, or use the
-      zoom buttons. If the graph is hard to see, the table view lists the same
-      states as text, and every figure can be exported.</p>
-      <ul class="shortcuts" aria-label="Keyboard shortcuts">
-        <li><kbd>space</kbd> play or pause</li>
-        <li><kbd>&larr;</kbd> <kbd>&rarr;</kbd> one step back or forward</li>
-        <li><kbd>+</kbd> <kbd>&minus;</kbd> <kbd>0</kbd> zoom in, out, fit (graph focused)</li>
-        <li><kbd>esc</kbd> clear the selection</li>
-      </ul>
-    </details>
-    <p id="canvas-note" class="muted small" hidden>
-      Large graph: drawn on a canvas without labels. Graphs under 2000 nodes
-      get the interactive view.
-    </p>
-    <div id="table-host" class="table-host" hidden></div>
+    <p id="reach" class="reach" hidden></p>
+    <p id="dots-note" class="reach" hidden>There are too many states to label, so they are drawn as dots. A smaller machine or fewer steps brings the labels back.</p>
   </section>
 
-  <section class="pane pane-stats" aria-label="Statistics">
-    <h2>Statistics</h2>
-    <div id="stats-body"></div>
-    <h2>Export</h2>
-    <div class="button-row">
-      <button id="copy-link" data-tip="Copy a link that reopens exactly this machine and these settings.">copy link</button>
-      <button id="export-svg" class="quiet" data-tip="Download the graph as it looks now, as a vector SVG file.">SVG</button>
-      <button id="export-png" class="quiet" data-tip="Download the graph as it looks now, as a PNG image at double resolution.">PNG</button>
-      <button id="export-json" class="quiet" data-tip="Download the full evolution (states, arrows, layers, path counts) as JSON.">JSON</button>
-      <button id="export-wl" class="quiet" data-tip="Download the evolution as a Wolfram Language association, laid out the way MultiwayRegisterMachine reports it.">WL</button>
-    </div>
-    <p class="muted small">
-      The address always reopens this view. An untouched preset gets a short
-      link by name; an edited machine carries the whole machine in its link.
-    </p>
-  </section>
+  <aside class="inspector" aria-label="Machine and numbers">
+    <section>
+      <h2>This machine</h2>
+      <p id="description">{{ABOUT}}</p>
+      <p id="try-next" class="try">{{TRY}}</p>
+    </section>
+    <section>
+      <h2>Rules</h2>
+      <div id="editor">{{RULES}}</div>
+      <details id="diagrams" hidden>
+        <summary>Program diagrams</summary>
+        <p class="quiet">The article's two drawings of a program. Each box is an instruction, shaded by its register, with a triangle to the right for adding and to the left for taking away. Blue arrows are followed when that works and orange ones when the register is empty.</p>
+        <div id="diagram-host" class="diagrams"></div>
+      </details>
+    </section>
+    <section>
+      <h2>Numbers</h2>
+      <div id="numbers"></div>
+    </section>
+    <section>
+      <h2>Settings</h2>
+      <div class="field-grid">
+        <label><span data-tip="How many steps to follow. Paths that go on longer are cut off there.">Depth</span>
+          <input id="depth" type="text" inputmode="numeric" size="5" value="60"></label>
+      </div>
+      <details>
+        <summary>Limits</summary>
+        <p class="quiet">These stop a machine that grows without end from using up the browser's memory.</p>
+        <div class="field-grid">
+          <label><span data-tip="Stop after this many states in total.">States</span>
+            <input id="max-states" type="text" inputmode="numeric" size="7" value="20000"></label>
+          <label><span data-tip="Stop if a single step has more states than this.">States in one step</span>
+            <input id="max-frontier" type="text" inputmode="numeric" size="7" value="10000"></label>
+        </div>
+      </details>
+    </section>
+    <section>
+      <h2>Share</h2>
+      <div class="buttons">
+        <button type="button" id="copy-link" data-tip="The address reopens exactly this machine and these settings.">Copy link</button>
+        <button type="button" id="copy-image" data-tip="A picture of the graph with its result, ready to paste into a post.">Copy image</button>
+        <button type="button" id="copy-embed" data-tip="HTML that puts this graph, live, into a page of your own.">Copy embed code</button>
+      </div>
+      <details>
+        <summary>Save as a file</summary>
+        <div class="buttons">
+          <button type="button" id="save-svg" data-tip="The whole graph as a vector figure, up to the step shown.">SVG</button>
+          <button type="button" id="save-png" data-tip="The same figure as an image.">PNG</button>
+          <button type="button" id="save-machine" data-tip="The rules and starting values. Open a file, and the Python package, both read it.">Machine</button>
+          <button type="button" id="save-json" data-tip="Every state, arrow and path count, with exact integers.">JSON</button>
+          <button type="button" id="save-wl" data-tip="The run as a Wolfram Language association.">Wolfram</button>
+        </div>
+      </details>
+    </section>
+    <footer>
+      <p>By Pratham Mukewar. Every number here comes from the same Python package as the figures in the repository, running in your browser. MIT license.</p>
+    </footer>
+  </aside>
 </main>
 
-<footer class="sitefooter">
-  <p>Made by Pratham Mukewar · MIT license</p>
-</footer>
-
-<script type="module" src="js/main.js"></script>
-<noscript><p class="banner error">This explorer needs JavaScript and WebAssembly.</p></noscript>
+<script type="module" src="{{ROOT}}js/main.js"></script>
+<noscript><p class="banner error">Drawing the graph needs JavaScript and WebAssembly.</p></noscript>
 </body>
 </html>

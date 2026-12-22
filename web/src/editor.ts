@@ -1,36 +1,16 @@
-/** The machine editor: an editable rule table plus machine-level inputs.
- * Guards and updates use a compact text syntax that round-trips with the
- * JSON document:
- *   guard    "r1>0 & r2%2==1"     (comparisons: > >= == < and r%k==c)
- *   updates  "r1-=1, r2+=2"
- * Each rule row carries a color dot matching its arrows in the graph, and
- * hovering a row asks the app to light those arrows up.
+/** The rules, first as sentences and, when asked, as fields to change.
+ *
+ * Conditions and updates use a compact text form that round-trips with the
+ * JSON document: `r1>0 & r2%2==1` and `r1-=1, r2+=2`. The parser also takes
+ * the spellings people try first, such as `r1 >= 1 and r2 = 0` or `r1--`.
  */
 
-import { describeRule } from "./describe.js";
+import { describeRule, hasOnePc } from "./describe.js";
+import { button, h, svg } from "./dom.js";
 import type { ConditionJson, MachineDoc, RuleJson, UpdateJson } from "./types.js";
 
-const GUARD_ATOM = /^r(\d+)\s*(?:%\s*(\d+)\s*==\s*(\d+)|(>=|==|<|>)\s*(\d+))$/;
-const UPDATE_ATOM = /^r(\d+)\s*([+-]=)\s*(\d+)$/;
-
-const MACHINE_TIPS = {
-  registers: "How many registers the machine has. Every register starts at the value below.",
-  pc: "The program counter the run starts from. Rules fire from the pc they are attached to.",
-  initial: "Starting register values, comma separated, one per register.",
-  halt: "Program counters that end the run. A state at one of these is drawn in gold.",
-};
-
-const COLUMN_TIPS: Record<string, string> = {
-  id: "A name for the rule. It labels the arrows in the graph and the legend.",
-  from: "The rule can only fire when the program counter equals this.",
-  guard:
-    "Conditions on the registers, all of which must hold. Write r1>0 & r2%2==1. " +
-    "Leave it empty for a rule that always applies.",
-  updates:
-    "What the rule does to the registers, like r1-=1, r2+=2. Registers never go below zero, " +
-    "so guard a decrement with r>0.",
-  to: "Where the program counter goes after the rule fires.",
-};
+const GUARD = /^r(\d+)\s*(?:(?:%|mod)\s*(\d+)\s*={1,2}\s*(\d+)|(>=|<=|≥|≤|={1,2}|<|>)\s*(\d+))$/i;
+const UPDATE = /^r(\d+)\s*(?:(\+\+|--)|([+-])\s*=\s*(\d+))$/i;
 
 export function formatGuard(guard: ConditionJson[]): string {
   return guard
@@ -47,350 +27,328 @@ export function formatUpdates(updates: UpdateJson[]): string {
 }
 
 export function parseGuard(text: string): ConditionJson[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  return trimmed.split(/[&,;]/).map((part) => {
-    const match = GUARD_ATOM.exec(part.trim());
-    if (!match) throw new Error(`cannot read condition "${part.trim()}"`);
-    if (match[2] !== undefined) {
-      return {
-        reg: Number(match[1]),
-        op: "%==" as const,
-        value: Number(match[3]),
-        modulus: Number(match[2]),
-      };
+  if (!text.trim()) return [];
+  return text.split(/\s*(?:&&?|,|;|\band\b)\s*/i).map((part) => {
+    const match = GUARD.exec(part.trim());
+    if (!match) {
+      throw new Error(`"${part.trim()}" is not a condition. Try r1>0, r2==3 or r1%2==1.`);
     }
-    return {
-      reg: Number(match[1]),
-      op: match[4] as ">" | ">=" | "==" | "<",
-      value: Number(match[5]),
-    };
+    const reg = Number(match[1]);
+    if (match[2] !== undefined) {
+      return { reg, op: "%==", value: Number(match[3]), modulus: Number(match[2]) };
+    }
+    const value = Number(match[5]);
+    switch (match[4]) {
+      case "<=":
+      case "≤":
+        return { reg, op: "<", value: value + 1 };
+      case ">=":
+      case "≥":
+        return { reg, op: ">=", value };
+      case "<":
+      case ">":
+        return { reg, op: match[4], value };
+      default:
+        return { reg, op: "==", value };
+    }
   });
 }
 
 export function parseUpdates(text: string): UpdateJson[] {
-  const trimmed = text.trim();
-  if (!trimmed) return [];
-  return trimmed.split(/[,;]/).map((part) => {
-    const match = UPDATE_ATOM.exec(part.trim());
-    if (!match) throw new Error(`cannot read update "${part.trim()}"`);
-    const magnitude = Number(match[3]);
-    return { reg: Number(match[1]), delta: match[2] === "-=" ? -magnitude : magnitude };
+  if (!text.trim()) return [];
+  return text.split(/\s*(?:,|;|&|\band\b)\s*/i).map((part) => {
+    const match = UPDATE.exec(part.trim());
+    if (!match) throw new Error(`"${part.trim()}" is not a change. Try r1-=1 or r2+=3.`);
+    const sign = (match[2] ?? match[3] ?? "+").startsWith("-") ? -1 : 1;
+    return { reg: Number(match[1]), delta: sign * (match[4] === undefined ? 1 : Number(match[4])) };
   });
 }
 
-export interface EditorCallbacks {
-  onChange(): void;
-  onHoverRule(id: string | null): void;
+export function parsePc(text: string): number {
+  const pc = Number(text);
+  if (!Number.isInteger(pc) || pc < 1) throw new Error("Instruction numbers start at 1.");
+  return pc;
 }
 
-/** Renders and maintains the rule table plus the machine-level inputs.
- * The document object is mutated in place; `onChange` fires after every
- * successful edit so the app can re-run and refresh the URL. */
+function parseCounts(text: string, low: number, what: string): number[] {
+  const values = text.split(/[\s,]+/).filter(Boolean).map(Number);
+  if (values.some((v) => !Number.isInteger(v) || v < low)) {
+    throw new Error(`${what} must be whole numbers from ${low} up, separated by commas.`);
+  }
+  return values;
+}
+
+/** The article's instruction box: gray by register, with a triangle that
+ * points right for "add" and left for "take away". */
+export function instructionBox(update: UpdateJson, registers: number): SVGSVGElement {
+  const shade = registers < 2 ? 80 : 80 - ((update.reg - 1) * 30) / (registers - 1);
+  const box = svg("svg", { class: "box", viewBox: "0 0 18 18", width: 18, height: 18 });
+  box.setAttribute("aria-hidden", "true");
+  box.append(
+    svg("rect", { x: 1, y: 1, width: 16, height: 16, rx: 3, fill: `hsl(0 0% ${shade}%)` }),
+    svg("path", { d: update.delta > 0 ? "M 6 4.6 L 13 9 L 6 13.4 z" : "M 12 4.6 L 5 9 L 12 13.4 z" }),
+  );
+  return box;
+}
+
+export interface EditorCallbacks {
+  /** The document changed and is valid as far as the page can tell. */
+  onChange(): void;
+  onHoverRule(id: string | null): void;
+  onUndo(): void;
+  canUndo(): boolean;
+}
+
 export class MachineEditor {
-  private doc: MachineDoc;
-  private rowErrors = new Map<number, string>();
-  private serverProblems: string[] = [];
-  private ruleSlots = new Map<string, number>();
-  private renderQueued = false;
+  private doc: MachineDoc = { schema: "mrm/machine/1", n_registers: 1, rules: [], halt_pcs: [] };
+  private slots = new Map<string, number>();
+  private editing = false;
+  private problems: string[] = [];
+  /** Text a field could not use yet, with the reason, kept until it is fixed. */
+  private drafts = new Map<string, { text: string; error: string }>();
+  private queued = false;
 
   constructor(
-    private root: HTMLElement,
-    doc: MachineDoc,
+    private host: HTMLElement,
     private callbacks: EditorCallbacks,
-  ) {
-    this.doc = doc;
-  }
-
-  get document(): MachineDoc {
-    return this.doc;
-  }
+  ) {}
 
   setDocument(doc: MachineDoc): void {
     this.doc = doc;
-    this.rowErrors.clear();
-    this.serverProblems = [];
+    this.drafts.clear();
+    this.problems = [];
     this.render();
   }
 
   setProblems(problems: string[]): void {
-    this.serverProblems = problems;
+    if (!problems.length && !this.problems.length) return;
+    this.problems = problems;
     this.render();
   }
 
-  /** Recolor the dots without rebuilding the table, so typing is undisturbed. */
-  setRuleColors(slots: Map<string, number>): void {
-    this.ruleSlots = slots;
-    for (const dot of this.root.querySelectorAll<HTMLElement>(".rule-dot")) {
-      const rule = dot.dataset["rule"] ?? "";
-      dot.className = `rule-dot ${dotClass(this.ruleSlots.get(rule))}`;
+  setRuleSlots(slots: Map<string, number>): void {
+    this.slots = slots;
+    for (const swatch of this.host.querySelectorAll<HTMLElement>("[data-swatch]")) {
+      swatch.className = this.swatchClass(swatch.dataset["swatch"] ?? "");
     }
   }
 
-  private input(
-    value: string,
-    label: string,
-    apply: (text: string) => void,
-    options: { size?: number; numeric?: boolean } = {},
-  ): HTMLInputElement {
-    const element = window.document.createElement("input");
-    element.type = "text";
-    element.value = value;
-    element.setAttribute("aria-label", label);
-    if (options.size) element.size = options.size;
-    if (options.numeric) element.inputMode = "numeric";
-    element.addEventListener("change", () => apply(element.value));
-    return element;
-  }
-
-  private applyRowEdit(index: number, edit: (rule: RuleJson) => void): void {
-    const rule = this.doc.rules[index];
-    if (!rule) return;
-    try {
-      edit(rule);
-      this.rowErrors.delete(index);
-      this.callbacks.onChange();
-    } catch (error) {
-      this.rowErrors.set(index, error instanceof Error ? error.message : String(error));
-    }
-    this.queueRender();
-  }
-
-  /** Re-render after the browser finishes moving focus, then put focus back
-   * on the matching field so Tab keeps working through the table. */
-  private queueRender(): void {
-    if (this.renderQueued) return;
-    this.renderQueued = true;
-    window.setTimeout(() => {
-      this.renderQueued = false;
-      this.render();
-    }, 0);
+  setEditing(on: boolean): void {
+    this.editing = on;
+    this.render();
   }
 
   render(): void {
-    const doc = this.doc;
-    const active = window.document.activeElement;
-    const activeLabel =
-      active instanceof HTMLElement && this.root.contains(active)
-        ? active.getAttribute("aria-label")
-        : null;
-    this.root.replaceChildren();
+    const active = document.activeElement;
+    const key = this.host.contains(active) ? active?.getAttribute("data-key") : null;
+    this.host.replaceChildren(...(this.editing ? this.fields() : this.sentences()));
+    if (key) this.host.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
 
-    const machineRow = window.document.createElement("div");
-    machineRow.className = "editor-machine-row";
-    machineRow.append(
-      labeled(
-        "Registers",
-        MACHINE_TIPS.registers,
-        this.input(String(doc.n_registers), "Register count", (text) => {
+  // ---- reading ----
+
+  private sentences(): HTMLElement[] {
+    const { rules, initial, n_registers } = this.doc;
+    const onlyPc = hasOnePc(rules, initial?.[0] ?? 1);
+    const list = h("ul", { class: "rule-sentences" });
+    for (const rule of rules) {
+      const item = h(
+        "li",
+        { attrs: { tabindex: "0" } },
+        this.swatch(rule.id),
+        h("span", { class: "boxes" }, ...rule.updates.map((u) => instructionBox(u, n_registers) as unknown as Node)),
+        h("span", { text: describeRule(rule, onlyPc) }),
+      );
+      this.litWhileOver(item, () => rule.id);
+      list.append(item);
+    }
+    const start = initial ? `Starts ${onlyPc ? "" : `at instruction ${initial[0]} `}with ${initial[1].join(", ")} in the registers.` : "";
+    return [
+      list,
+      h("p", { class: "quiet", text: start }),
+      h("div", { class: "buttons" }, button("Edit rules", () => this.setEditing(true)), this.undoButton()),
+    ];
+  }
+
+  private undoButton(): HTMLButtonElement | null {
+    if (!this.callbacks.canUndo()) return null;
+    return button("Undo", () => this.callbacks.onUndo(), { class: "plain" });
+  }
+
+  private swatchClass(id: string): string {
+    const slot = this.slots.get(id);
+    return `swatch ${slot === undefined ? "rule-unused" : slot < 0 ? "rule-other" : `rule-${slot}`}`;
+  }
+
+  private swatch(id: string): HTMLElement {
+    const swatch = h("span", { class: this.swatchClass(id), tip: id, title: "Rule name" });
+    swatch.dataset["swatch"] = id;
+    return swatch;
+  }
+
+  private litWhileOver(element: HTMLElement, id: () => string): void {
+    element.addEventListener("mouseenter", () => this.callbacks.onHoverRule(id()));
+    element.addEventListener("mouseleave", () => this.callbacks.onHoverRule(null));
+    element.addEventListener("focusin", () => this.callbacks.onHoverRule(id()));
+    element.addEventListener("focusout", () => this.callbacks.onHoverRule(null));
+  }
+
+  // ---- editing ----
+
+  private fields(): HTMLElement[] {
+    const { doc } = this;
+    const start = h(
+      "div",
+      { class: "field-grid" },
+      this.labeled("Registers", "How many registers the machine has.",
+        this.field("registers", String(doc.n_registers), 3, (text) => {
           const count = Number(text);
-          if (!Number.isInteger(count) || count < 1) return;
+          if (!Number.isInteger(count) || count < 1 || count > 12) {
+            throw new Error("Between 1 and 12 registers.");
+          }
           doc.n_registers = count;
-          const [pc, regs] = doc.initial ?? [1, []];
-          doc.initial = [pc, resize(regs, count)];
-          this.callbacks.onChange();
-          this.queueRender();
-        }, { size: 3, numeric: true }),
+          doc.initial = [doc.initial?.[0] ?? 1, resize(doc.initial?.[1] ?? [], count)];
+        })),
+      this.labeled("Start at", "The instruction the machine begins with.",
+        this.field("start-pc", String(doc.initial?.[0] ?? 1), 3, (text) => {
+          doc.initial = [parsePc(text), resize(doc.initial?.[1] ?? [], doc.n_registers)];
+        })),
+      this.labeled("Starting values", "What each register holds at the start, separated by commas.",
+        this.field("start-values", (doc.initial?.[1] ?? []).join(", "), 9, (text) => {
+          const values = parseCounts(text, 0, "Starting values");
+          doc.initial = [doc.initial?.[0] ?? 1, resize(values, doc.n_registers)];
+        })),
+      this.labeled("Stop at", "Instructions where a path ends. Leave it empty if there are none.",
+        this.field("halt", doc.halt_pcs.join(", "), 6, (text) => {
+          doc.halt_pcs = parseCounts(text, 1, "Instruction numbers");
+        })),
+    );
+    const list = h("ol", { class: "rule-cards" });
+    doc.rules.forEach((rule, i) => list.append(this.card(rule, i)));
+    const orphaned = this.problems.filter((p) => !doc.rules.some((r) => p.includes(`'${r.id}'`)));
+    return [
+      start,
+      list,
+      ...orphaned.map((text) => h("p", { class: "problem", text, attrs: { role: "alert" } })),
+      h("div", { class: "buttons" },
+        button("Add a rule", () => this.addRule()),
+        this.undoButton(),
+        button("Done", () => this.setEditing(false), { class: "plain" }),
       ),
-      labeled(
-        "Initial pc",
-        MACHINE_TIPS.pc,
-        this.input(String(doc.initial?.[0] ?? 1), "Initial program counter", (text) => {
-          const pc = Number(text);
-          if (!Number.isInteger(pc) || pc < 1) return;
-          doc.initial = [pc, doc.initial?.[1] ?? new Array(doc.n_registers).fill(0)];
-          this.callbacks.onChange();
-        }, { size: 3, numeric: true }),
+      h("p", { class: "quiet", text: "Conditions look like r1>0 & r2%2==1 and changes like r1-=1, r2+=2. A rule with no condition always applies." }),
+    ];
+  }
+
+  private card(rule: RuleJson, i: number): HTMLElement {
+    const word = (text: string) => h("span", { class: "word", text });
+    const item = h(
+      "li",
+      { class: "rule-card" },
+      h("div", {},
+        this.swatch(rule.id),
+        this.field(`${i}.id`, rule.id, 5, (text) => {
+          const id = text.trim();
+          if (!id) throw new Error("A rule needs a name.");
+          if (this.doc.rules.some((r) => r !== rule && r.id === id)) {
+            throw new Error(`Another rule is already called ${id}.`);
+          }
+          rule.id = id;
+        }, `Name of rule ${i + 1}`),
+        word("at"),
+        this.field(`${i}.from`, String(rule.pc_from), 2, (text) => { rule.pc_from = parsePc(text); }, `Rule ${rule.id}, at instruction`),
+        word("go to"),
+        this.field(`${i}.to`, String(rule.pc_to), 2, (text) => { rule.pc_to = parsePc(text); }, `Rule ${rule.id}, go to instruction`),
+        button("Remove", () => {
+          this.doc.rules.splice(i, 1);
+          this.drafts.clear();
+          this.callbacks.onHoverRule(null);
+          this.commit();
+        }, { class: "plain remove", attrs: { "aria-label": `Remove rule ${rule.id}` } }),
       ),
-      labeled(
-        "Initial registers",
-        MACHINE_TIPS.initial,
-        this.input(
-          (doc.initial?.[1] ?? []).join(", "),
-          "Initial register values, comma separated",
-          (text) => {
-            const values = text.split(",").map((v) => Number(v.trim()));
-            if (values.some((v) => !Number.isInteger(v) || v < 0)) return;
-            doc.initial = [doc.initial?.[0] ?? 1, resize(values, doc.n_registers)];
-            this.callbacks.onChange();
-          },
-          { size: 10 },
-        ),
-      ),
-      labeled(
-        "Halt pcs",
-        MACHINE_TIPS.halt,
-        this.input(doc.halt_pcs.join(", "), "Halting program counters", (text) => {
-          const values = text
-            .split(",")
-            .map((v) => v.trim())
-            .filter(Boolean)
-            .map(Number);
-          if (values.some((v) => !Number.isInteger(v) || v < 1)) return;
-          doc.halt_pcs = values;
-          this.callbacks.onChange();
-        }, { size: 8 }),
+      h("div", {},
+        word("if"),
+        this.field(`${i}.guard`, formatGuard(rule.guard), 10, (text) => { rule.guard = parseGuard(text); }, `Rule ${rule.id}, condition`, "always"),
+        word("do"),
+        this.field(`${i}.updates`, formatUpdates(rule.updates), 10, (text) => { rule.updates = parseUpdates(text); }, `Rule ${rule.id}, changes`, "nothing"),
       ),
     );
-    this.root.append(machineRow);
-
-    const table = window.document.createElement("table");
-    table.className = "rule-table";
-    table.createCaption().textContent = "Rules";
-    const head = table.createTHead().insertRow();
-    for (const title of ["", "id", "from", "guard", "updates", "to", ""]) {
-      const cell = window.document.createElement("th");
-      cell.textContent = title;
-      const tip = COLUMN_TIPS[title];
-      if (tip) {
-        cell.dataset["tip"] = tip;
-        cell.tabIndex = 0;
-      }
-      head.append(cell);
+    const drafted = [...this.drafts].filter(([key]) => key.startsWith(`${i}.`)).map(([, d]) => d.error);
+    const reported = this.problems.filter((p) => p.includes(`'${rule.id}'`)).map(readable);
+    for (const text of [...drafted, ...reported]) {
+      item.append(h("p", { class: "problem", text, attrs: { role: "alert" } }));
     }
-    const body = table.createTBody();
-    doc.rules.forEach((rule, index) => {
-      const row = body.insertRow();
-      row.className = "rule-row";
-      row.addEventListener("mouseenter", () => this.callbacks.onHoverRule(rule.id));
-      row.addEventListener("mouseleave", () => this.callbacks.onHoverRule(null));
-      row.addEventListener("focusin", () => this.callbacks.onHoverRule(rule.id));
-      row.addEventListener("focusout", () => this.callbacks.onHoverRule(null));
+    this.litWhileOver(item, () => rule.id);
+    return item;
+  }
 
-      const dot = window.document.createElement("span");
-      dot.className = `rule-dot ${dotClass(this.ruleSlots.get(rule.id))}`;
-      dot.dataset["rule"] = rule.id;
-      dot.dataset["tipTitle"] = rule.id;
-      dot.dataset["tip"] = describeRule(rule);
-      dot.tabIndex = 0;
-      dot.setAttribute("role", "img");
-      dot.setAttribute("aria-label", `Color of rule ${rule.id} in the graph`);
-      row.insertCell().append(dot);
-
-      row.insertCell().append(
-        this.input(rule.id, `Rule ${index + 1} id`, (text) =>
-          this.applyRowEdit(index, (r) => {
-            if (!text.trim()) throw new Error("id cannot be empty");
-            r.id = text.trim();
-          }), { size: 6 }),
-      );
-      row.insertCell().append(
-        this.input(String(rule.pc_from), `Rule ${rule.id} source pc`, (text) =>
-          this.applyRowEdit(index, (r) => {
-            r.pc_from = parsePc(text);
-          }), { size: 3, numeric: true }),
-      );
-      row.insertCell().append(
-        this.input(formatGuard(rule.guard), `Rule ${rule.id} guard`, (text) =>
-          this.applyRowEdit(index, (r) => {
-            r.guard = parseGuard(text);
-          }), { size: 16 }),
-      );
-      row.insertCell().append(
-        this.input(formatUpdates(rule.updates), `Rule ${rule.id} updates`, (text) =>
-          this.applyRowEdit(index, (r) => {
-            r.updates = parseUpdates(text);
-          }), { size: 14 }),
-      );
-      row.insertCell().append(
-        this.input(String(rule.pc_to), `Rule ${rule.id} target pc`, (text) =>
-          this.applyRowEdit(index, (r) => {
-            r.pc_to = parsePc(text);
-          }), { size: 3, numeric: true }),
-      );
-      const remove = window.document.createElement("button");
-      remove.type = "button";
-      remove.textContent = "delete";
-      remove.setAttribute("aria-label", `Delete rule ${rule.id}`);
-      remove.dataset["tip"] = "Remove this rule. The graph re-runs without it.";
-      remove.addEventListener("click", () => {
-        doc.rules.splice(index, 1);
-        this.callbacks.onHoverRule(null);
-        this.callbacks.onChange();
-        this.render();
-      });
-      row.insertCell().append(remove);
-
-      const rowError = this.rowErrors.get(index);
-      const serverError = this.serverProblems.find((p) => p.includes(`'${rule.id}'`));
-      const problem = rowError ?? serverError;
-      if (problem) {
-        const errorRow = body.insertRow();
-        errorRow.className = "rule-error";
-        const cell = errorRow.insertCell();
-        cell.colSpan = 7;
-        cell.textContent = problem;
+  private field(
+    key: string,
+    value: string,
+    size: number,
+    apply: (text: string) => void,
+    label = "",
+    placeholder = "",
+  ): HTMLInputElement {
+    const draft = this.drafts.get(key);
+    const input = h("input", { attrs: { type: "text", "data-key": key, autocomplete: "off", spellcheck: "false" } });
+    input.size = size;
+    input.value = draft?.text ?? value;
+    input.placeholder = placeholder;
+    if (label) input.setAttribute("aria-label", label);
+    if (draft) input.setAttribute("aria-invalid", "true");
+    input.addEventListener("change", () => {
+      try {
+        apply(input.value);
+        this.drafts.delete(key);
+        this.commit();
+      } catch (error) {
+        // Keep what was typed next to the reason, so it can be corrected.
+        this.drafts.set(key, { text: input.value, error: (error as Error).message });
+        this.renderSoon();
       }
     });
-    const scroller = window.document.createElement("div");
-    scroller.className = "rule-scroll";
-    scroller.append(table);
-    this.root.append(scroller);
+    return input;
+  }
 
-    const hint = window.document.createElement("p");
-    hint.className = "muted small hint";
-    hint.textContent =
-      "Guards look like r1>0 & r2%2==1 and updates like r1-=1, r2+=2. " +
-      "A rule with no guard always applies. Hover a color dot to read the rule in words.";
-    this.root.append(hint);
+  private labeled(text: string, tip: string, input: HTMLInputElement): HTMLLabelElement {
+    const error = this.drafts.get(input.dataset["key"] ?? "")?.error;
+    return h("label", {}, h("span", { text, tip }), input, error && h("span", { class: "problem", text: error }));
+  }
 
-    const addButton = window.document.createElement("button");
-    addButton.type = "button";
-    addButton.className = "quiet";
-    addButton.textContent = "add rule";
-    addButton.dataset["tip"] =
-      "Append an empty rule at pc 1 that jumps to pc 1. Edit its fields to make it do something.";
-    addButton.addEventListener("click", () => {
-      const used = new Set(doc.rules.map((r) => r.id));
-      let n = doc.rules.length + 1;
-      while (used.has(`r${n}`)) n += 1;
-      doc.rules.push({ id: `r${n}`, pc_from: 1, guard: [], updates: [], pc_to: 1 });
-      this.callbacks.onChange();
+  private addRule(): void {
+    const used = new Set(this.doc.rules.map((rule) => rule.id));
+    let n = this.doc.rules.length + 1;
+    while (used.has(`r${n}`)) n += 1;
+    const pc = this.doc.initial?.[0] ?? 1;
+    this.doc.rules.push({ id: `r${n}`, pc_from: pc, guard: [], updates: [], pc_to: pc });
+    this.commit();
+    const key = `${this.doc.rules.length - 1}.guard`;
+    window.setTimeout(() => this.host.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus(), 0);
+  }
+
+  private commit(): void {
+    this.callbacks.onChange();
+    this.renderSoon();
+  }
+
+  /** Wait for the browser to finish moving focus, so Tab keeps working. */
+  private renderSoon(): void {
+    if (this.queued) return;
+    this.queued = true;
+    window.setTimeout(() => {
+      this.queued = false;
       this.render();
-      const rows = this.root.querySelectorAll<HTMLInputElement>(".rule-row input");
-      rows[rows.length - 5]?.focus();
-    });
-    this.root.append(addButton);
-
-    const general = this.serverProblems.filter(
-      (p) => !doc.rules.some((r) => p.includes(`'${r.id}'`)),
-    );
-    if (general.length) {
-      const box = window.document.createElement("div");
-      box.className = "problem-box";
-      box.setAttribute("role", "alert");
-      box.textContent = general.join("; ");
-      this.root.append(box);
-    }
-
-    if (activeLabel) {
-      const again = this.root.querySelector<HTMLElement>(`[aria-label="${cssEscape(activeLabel)}"]`);
-      again?.focus({ preventScroll: true });
-    }
+    }, 0);
   }
 }
 
-function dotClass(slot: number | undefined): string {
-  return slot !== undefined && slot >= 0 ? `rule-${slot}` : "rule-none";
-}
-
-function cssEscape(text: string): string {
-  return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(text) : text.replace(/"/g, '\\"');
-}
-
-function labeled(text: string, tip: string, control: HTMLElement): HTMLLabelElement {
-  const label = window.document.createElement("label");
-  const span = window.document.createElement("span");
-  span.textContent = text;
-  label.append(span, control);
-  label.dataset["tip"] = tip;
-  return label;
-}
-
-function parsePc(text: string): number {
-  const pc = Number(text);
-  if (!Number.isInteger(pc) || pc < 1) throw new Error(`pc must be a positive integer`);
-  return pc;
+/** Engine messages name fields the way the file format does. */
+function readable(problem: string): string {
+  return problem
+    .replace(/^rule '.*?': /, "")
+    .replace("pc_from", "at")
+    .replace("pc_to", "go to")
+    .replace(/^./, (c) => c.toUpperCase());
 }
 
 function resize(values: number[], length: number): number[] {

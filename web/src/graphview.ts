@@ -1,696 +1,902 @@
-/** The graph canvas: layered top-to-bottom rendering of an evolution.
+/** The graph: one row per step, one chip per state, one color per rule.
  *
- * SVG below CANVAS_THRESHOLD nodes (interactive: pan, zoom, selection,
- * ancestor/descendant highlighting, shortest-path emphasis, edge labels
- * above a zoom threshold); a 2d canvas above it (pan and zoom only). The
- * switch is automatic. Edges are colored by rule family, chips carry the
- * program counter as a badge, and faint bands mark the steps.
+ * Small graphs are SVG, so chips can be hovered, clicked and walked through
+ * with the arrow keys. Past DOTS_ABOVE states the labels would be unreadable
+ * anyway, so the same picture is painted as dots on a canvas, where clicking
+ * and hovering still work.
  */
 
-import type { EvolutionJson } from "./types.js";
+import { reducedMotion, svg } from "./dom.js";
+import type { EndKind, RunOk } from "./types.js";
 
-export const CANVAS_THRESHOLD = 2000;
-const X_SCALE = 118;
-const Y_SCALE = 104;
-const CHIP_HEIGHT = 30;
-const LABEL_ZOOM = 0.62;
-const RULE_COLOR_SLOTS = 8;
+export const DOTS_ABOVE = 1200;
+const MORPH_LIMIT = 900;
+const ROW = 60;
+const CHIP_HEIGHT = 26;
+const CHAR = 7.25;
+const GAP = 26;
+const DOT_ROW = 26;
+const DOT_PITCH = 13;
+/** Room on the left for the step numbers, which stay put while panning. */
+const GUTTER = 40;
+const READABLE = 0.72;
+export const RULE_SLOTS = 8;
 
-const SVG_NS = "http://www.w3.org/2000/svg";
+type Point = [number, number];
+type Curve = [Point, Point, Point, Point];
 
-/** What the pointer is over in the SVG view. */
+/** What the pointer is over. */
 export type HoverTarget = { kind: "node"; id: number } | { kind: "edge"; index: number };
 
-interface ViewData {
-  evolution: EvolutionJson;
-  positions: Map<number, [number, number]>;
-  layerOf: Map<number, number>;
-  ruleSlot: Map<string, number>;
-  bounds: { minX: number; maxX: number; minY: number; maxY: number };
+interface NodeItem {
+  id: number;
+  key: string;
+  pc: number;
+  registers: number[];
+  layer: number;
+  x: number;
+  y: number;
+  width: number;
+  end: EndKind | undefined;
+  element?: SVGGElement;
 }
 
-function chipWidth(pc: number, registers: number[]): { badge: number; total: number } {
-  const badge = 14 + 7.2 * String(pc).length;
-  const label = registers.join(", ");
-  const total = badge + 16 + 7.2 * label.length;
-  return { badge, total: Math.max(total, 52) };
+interface EdgeItem {
+  index: number;
+  src: NodeItem;
+  dst: NodeItem;
+  rule: string;
+  slot: number;
+  layer: number;
+  curve: Curve;
+  element?: SVGGElement;
+}
+
+interface Scene {
+  nodes: NodeItem[];
+  byId: Map<number, NodeItem>;
+  edges: EdgeItem[];
+  rows: NodeItem[][];
+  out: Map<number, EdgeItem[]>;
+  into: Map<number, EdgeItem[]>;
+  slots: Map<string, number>;
+  dots: boolean;
+  row: number;
+  onlyPc: boolean;
+  bounds: { left: number; right: number; top: number; bottom: number };
+}
+
+/** The part of the graph the eye should go to. */
+interface Focus {
+  node: number | null;
+  nodes: Set<number>;
+  edges: Set<number>;
+  route: Set<number>;
+}
+
+const side = (n: NodeItem, direction: number): Point => [n.x + (direction * n.width) / 2, n.y];
+const top = (n: NodeItem): Point => [n.x, n.y - CHIP_HEIGHT / 2];
+const bottom = (n: NodeItem): Point => [n.x, n.y + CHIP_HEIGHT / 2];
+
+/** Where an arrow runs, chosen by where its two chips sit. The same rules
+ * draw the published figures; see `_route` in src/mrm/figures.py. */
+function route(a: NodeItem, b: NodeItem, blocked: boolean, lane: number): Curve {
+  const shift = 7 * lane;
+  if (a === b) {
+    const [x, y] = side(a, 1);
+    return [[x, y - 6], [x + 30 + shift, y - 24], [x + 30 + shift, y + 24], [x, y + 6]];
+  }
+  if (a.y === b.y) {
+    if (!blocked) {
+      const direction = b.x > a.x ? 1 : -1;
+      const [x1, y1] = side(a, direction);
+      const [x2] = side(b, -direction);
+      const y = y1 + shift;
+      const third = (x2 - x1) / 3;
+      return [[x1, y], [x1 + third, y], [x2 - third, y], [x2, y]];
+    }
+    const [x1, y1] = bottom(a);
+    const [x2, y2] = bottom(b);
+    const dip = 20 + shift;
+    return [[x1, y1], [x1, y1 + dip], [x2, y2 + dip], [x2, y2]];
+  }
+  if (b.y > a.y) {
+    const [x1, y1] = bottom(a);
+    const [x2, y2] = top(b);
+    const bend = (y2 - y1) * 0.5;
+    return [[x1 + shift, y1], [x1 + shift, y1 + bend], [x2 + shift, y2 - bend], [x2 + shift, y2]];
+  }
+  const [x1, y1] = side(a, 1);
+  const [x2, y2] = side(b, 1);
+  const reach = Math.max(x1, x2) + 34 + 0.12 * Math.abs(y1 - y2) + shift;
+  return [[x1, y1], [reach, y1], [reach, y2], [x2, y2]];
+}
+
+function arrowPaths([p0, p1, p2, p3]: Curve): { line: string; head: string } {
+  const angle = Math.atan2(p3[1] - p2[1], p3[0] - p2[0]);
+  const [ux, uy] = [Math.cos(angle), Math.sin(angle)];
+  const [bx, by] = [p3[0] - ux * 8, p3[1] - uy * 8];
+  const at = (x: number, y: number) => `${x.toFixed(1)} ${y.toFixed(1)}`;
+  return {
+    line: `M ${at(...p0)} C ${at(...p1)}, ${at(...p2)}, ${at(bx, by)}`,
+    head:
+      `M ${at(...p3)} L ${at(bx - uy * 3.4, by + ux * 3.4)}` +
+      ` L ${at(bx + uy * 3.4, by - ux * 3.4)} z`,
+  };
+}
+
+function buildScene(run: RunOk): Scene {
+  const { evolution, layout } = run;
+  const dots = evolution.nodes.length > DOTS_ABOVE;
+  const pcs = new Set(evolution.nodes.map(([, pc]) => pc));
+  const onlyPc = pcs.size === 1;
+  const layerOf = new Map<number, number>();
+  evolution.layers.forEach((layer, step) => layer.forEach((id) => layerOf.set(id, step)));
+
+  const widthOf = (pc: number, registers: number[]) => {
+    if (dots) return 6;
+    const badge = onlyPc ? 0 : String(pc).length * CHAR + 12;
+    return Math.max(34, registers.join(", ").length * CHAR + 18 + badge);
+  };
+  const widest = Math.max(...evolution.nodes.map(([, pc, regs]) => widthOf(pc, regs)), 0);
+  const pitch = dots ? DOT_PITCH : widest + GAP;
+  const row = dots ? DOT_ROW : ROW;
+
+  const nodes: NodeItem[] = evolution.nodes.map(([id, pc, registers]) => {
+    const [x, y] = layout[String(id)] ?? [0, 0];
+    return {
+      id,
+      key: `${pc}|${registers.join(",")}`,
+      pc,
+      registers,
+      layer: layerOf.get(id) ?? 0,
+      x: x * pitch,
+      y: y * row,
+      width: widthOf(pc, registers),
+      end: evolution.terminals[String(id)],
+    };
+  });
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const rows = evolution.layers.map((layer) =>
+    layer
+      .map((id) => byId.get(id))
+      .filter((node): node is NodeItem => node !== undefined)
+      .sort((a, b) => a.x - b.x),
+  );
+  const place = new Map<number, number>();
+  for (const items of rows) items.forEach((node, i) => place.set(node.id, i));
+
+  const slots = new Map<string, number>();
+  const lanes = new Map<string, number>();
+  const out = new Map<number, EdgeItem[]>();
+  const into = new Map<number, EdgeItem[]>();
+  const edges: EdgeItem[] = [];
+  evolution.edges.forEach(([from, to, rule], index) => {
+    const src = byId.get(from);
+    const dst = byId.get(to);
+    if (!src || !dst) return;
+    if (!slots.has(rule)) slots.set(rule, slots.size < RULE_SLOTS ? slots.size : -1);
+    const pair = `${from}>${to}`;
+    let lane = lanes.get(pair) ?? 0;
+    lanes.set(pair, lane + 1);
+    const sameRow = src.layer === dst.layer;
+    if (sameRow && from !== to && lanes.has(`${to}>${from}`)) lane += 1;
+    const blocked =
+      sameRow && Math.abs((place.get(from) ?? 0) - (place.get(to) ?? 0)) > 1;
+    const edge: EdgeItem = {
+      index,
+      src,
+      dst,
+      rule,
+      slot: slots.get(rule) ?? -1,
+      layer: Math.max(src.layer, dst.layer),
+      curve: route(src, dst, blocked, lane),
+    };
+    edges.push(edge);
+    out.set(from, [...(out.get(from) ?? []), edge]);
+    into.set(to, [...(into.get(to) ?? []), edge]);
+  });
+
+  const bounds = { left: 0, right: 0, top: 0, bottom: 0 };
+  for (const node of nodes) {
+    bounds.left = Math.min(bounds.left, node.x - node.width / 2);
+    bounds.right = Math.max(bounds.right, node.x + node.width / 2);
+    bounds.top = Math.min(bounds.top, node.y - CHIP_HEIGHT / 2);
+    bounds.bottom = Math.max(bounds.bottom, node.y + CHIP_HEIGHT / 2);
+  }
+  if (!dots) {
+    // Arrows back up bulge out to three quarters of their control points.
+    for (const { curve } of edges) {
+      const reach = Math.max(curve[0][0], curve[3][0]) * 0.25 + curve[1][0] * 0.75;
+      bounds.right = Math.max(bounds.right, reach);
+    }
+  }
+  return { nodes, byId, edges, rows, out, into, slots, dots, row, onlyPc, bounds };
 }
 
 export class GraphView {
-  private data: ViewData | null = null;
-  private transform = { x: 40, y: 40, k: 1 };
-  private visibleStep = Infinity;
-  private selected: number | null = null;
-  private ancestors = new Set<number>();
-  private descendants = new Set<number>();
-  private branchialEdges: [number, number][] = [];
-  private pathEdges = new Set<number>();
-  private svg: SVGSVGElement | null = null;
+  private scene: Scene | null = null;
+  private camera = { x: 0, y: 0, k: 1 };
+  private step = Infinity;
+  private focus: Focus | null = null;
+  private ruleFocus: string | null = null;
+  private ties: [number, number][] = [];
+  private surface: SVGSVGElement | null = null;
+  private viewport: SVGGElement | null = null;
+  private axis: SVGGElement | null = null;
+  private tieLayer: SVGGElement | null = null;
   private canvas: HTMLCanvasElement | null = null;
-  private fitUsedFallback = false;
+  private frame = 0;
   private userMoved = false;
-  private focusRule: string | null = null;
+  private stopMorph: (() => void) | null = null;
+  private measured = false;
 
   constructor(
-    private root: HTMLElement,
+    private host: HTMLElement,
     private onSelect: (node: number | null) => void,
-    private onHover: (target: HoverTarget | null, event: MouseEvent) => void = () => {},
+    private onHover: (target: HoverTarget | null, x: number, y: number) => void,
+    /** In an embed the page around the frame has to keep scrolling. */
+    private embedded = false,
   ) {
-    this.attachPanZoom();
+    this.attachPointer();
+    this.attachKeys();
     new ResizeObserver(() => {
-      const refittable = this.fitUsedFallback || !this.userMoved;
-      if (refittable && this.data && this.root.clientWidth > 0) {
-        this.fit();
-        this.refresh();
-      }
-    }).observe(this.root);
+      if (!this.scene || this.host.clientWidth === 0) return;
+      if (!this.userMoved || !this.measured) this.fit();
+      else this.moveCamera(this.camera);
+    }).observe(host);
   }
 
-  get usingCanvas(): boolean {
-    return this.canvas !== null;
-  }
-
-  /** Rule id -> color slot in order of first appearance; -1 past the palette. */
-  ruleColors(): Map<string, number> {
-    return new Map(this.data?.ruleSlot ?? []);
-  }
-
-  setEvolution(evolution: EvolutionJson, layout: Record<string, [number, number]>): void {
-    const positions = new Map<number, [number, number]>();
-    for (const [id, [x, y]] of Object.entries(layout)) {
-      positions.set(Number(id), [x * X_SCALE, y * Y_SCALE]);
-    }
-    const layerOf = new Map<number, number>();
-    evolution.layers.forEach((layer, index) => {
-      for (const node of layer) layerOf.set(node, index);
-    });
-    const ruleSlot = new Map<string, number>();
-    for (const [, , rule] of evolution.edges) {
-      if (!ruleSlot.has(rule)) {
-        const next = ruleSlot.size;
-        ruleSlot.set(rule, next < RULE_COLOR_SLOTS ? next : -1);
-      }
-    }
-    const xs = [...positions.values()].map((p) => p[0]);
-    const ys = [...positions.values()].map((p) => p[1]);
-    const bounds = {
-      minX: Math.min(...xs, 0),
-      maxX: Math.max(...xs, 0),
-      minY: Math.min(...ys, 0),
-      maxY: Math.max(...ys, 0),
-    };
-    this.data = { evolution, positions, layerOf, ruleSlot, bounds };
-    this.selected = null;
-    this.ancestors.clear();
-    this.descendants.clear();
-    this.branchialEdges = [];
-    this.pathEdges = new Set();
-    this.visibleStep = evolution.layers.length - 1;
-    this.userMoved = false;
-    this.fit();
-    this.rebuild();
-  }
-
-  setStep(step: number, follow = false): void {
-    this.visibleStep = step;
-    if (follow) this.keepStepVisible(step);
-    this.refresh();
-  }
-
-  setBranchial(edges: [number, number][]): void {
-    this.branchialEdges = edges;
-    this.rebuild();
+  get usingDots(): boolean {
+    return this.scene?.dots ?? false;
   }
 
   get selectedNode(): number | null {
-    return this.selected;
+    return this.focus?.node ?? null;
   }
 
-  /** Emphasize one rule's arrows and fade the rest; null restores. */
+  /** Rule to color slot, in order of first use; -1 past the palette. */
+  ruleSlots(): Map<string, number> {
+    return new Map(this.scene?.slots ?? []);
+  }
+
+  /** Draw a run. With `morph`, states glide from where they were, so merging
+   * a tree looks like boxes sliding on top of each other. */
+  show(run: RunOk, options: { morph?: boolean } = {}): void {
+    this.stopMorph?.();
+    const before = this.scene;
+    const beforeSurface = this.surface;
+    const beforeCamera = { ...this.camera };
+    const scene = buildScene(run);
+    this.scene = scene;
+    this.step = scene.rows.length - 1;
+    this.focus = null;
+    this.ruleFocus = null;
+    this.ties = [];
+    this.canvas?.remove();
+    this.canvas = null;
+    this.surface = null;
+    if (scene.dots) this.buildCanvas();
+    else this.buildSurface(scene);
+    this.userMoved = false;
+    this.fit();
+
+    const small = scene.nodes.length <= MORPH_LIMIT && (before?.nodes.length ?? 0) <= MORPH_LIMIT;
+    if (options.morph && before && beforeSurface && this.surface && small && !reducedMotion()) {
+      this.morph(before, beforeSurface, beforeCamera, scene);
+    } else {
+      beforeSurface?.remove();
+    }
+  }
+
+  setStep(step: number, follow = false): void {
+    this.step = step;
+    if (follow) this.keepInView(step);
+    this.applyStep();
+  }
+
+  setBranchial(ties: [number, number][]): void {
+    this.ties = ties;
+    if (!this.tieLayer || !this.scene) {
+      this.paintSoon();
+      return;
+    }
+    this.tieLayer.replaceChildren();
+    for (const [a, b] of ties) {
+      const from = this.scene.byId.get(a);
+      const to = this.scene.byId.get(b);
+      if (!from || !to) continue;
+      const [x1, y1] = top(from);
+      const [x2, y2] = top(to);
+      const d = `M ${x1} ${y1} C ${x1} ${y1 - 20}, ${x2} ${y2 - 20}, ${x2} ${y2}`;
+      this.tieLayer.append(svg("path", { d, class: "tie" }));
+    }
+  }
+
+  /** Bring one rule's arrows forward; null puts everything back. */
   highlightRule(rule: string | null): void {
-    if (this.focusRule === rule) return;
-    this.focusRule = rule;
-    this.refresh();
+    if (this.ruleFocus === rule) return;
+    this.ruleFocus = rule;
+    this.applyFocus();
   }
 
-  select(node: number | null): void {
-    this.selected = node;
-    this.ancestors = node === null ? new Set() : this.reach(node, "in");
-    this.descendants = node === null ? new Set() : this.reach(node, "out");
-    this.pathEdges = node === null ? new Set() : this.shortestPathEdges(node);
-    this.refresh();
-    this.onSelect(node);
+  /** Bring one path forward, given as positions in the edge list. */
+  trace(edgeIndexes: number[] | null): void {
+    if (!this.scene) return;
+    if (!edgeIndexes) {
+      this.setFocus(null);
+      return;
+    }
+    const edges = new Set(edgeIndexes);
+    const nodes = new Set<number>();
+    for (const edge of this.scene.edges) {
+      if (edges.has(edge.index)) {
+        nodes.add(edge.src.id);
+        nodes.add(edge.dst.id);
+      }
+    }
+    this.setFocus({ node: null, nodes, edges, route: edges });
+  }
+
+  select(id: number | null): void {
+    if (!this.scene) return;
+    if (id === null || !this.scene.byId.has(id)) {
+      this.setFocus(null);
+      this.onSelect(null);
+      return;
+    }
+    const nodes = new Set([id]);
+    const edges = new Set<number>();
+    for (const [links, next] of [
+      [this.scene.into, (e: EdgeItem) => e.src.id],
+      [this.scene.out, (e: EdgeItem) => e.dst.id],
+    ] as const) {
+      const seen = new Set([id]);
+      const queue = [id];
+      for (let at = queue.pop(); at !== undefined; at = queue.pop()) {
+        for (const edge of links.get(at) ?? []) {
+          edges.add(edge.index);
+          const other = next(edge);
+          nodes.add(other);
+          if (!seen.has(other)) {
+            seen.add(other);
+            queue.push(other);
+          }
+        }
+      }
+    }
+    this.setFocus({ node: id, nodes, edges, route: this.shortestRoute(id) });
+    this.onSelect(id);
   }
 
   zoomBy(factor: number): void {
-    this.userMoved = true;
-    const cx = this.root.clientWidth / 2;
-    const cy = this.root.clientHeight / 2;
-    const { x, y, k } = this.transform;
-    const next = Math.min(6, Math.max(0.05, k * factor));
-    this.transform = { k: next, x: cx - ((cx - x) / k) * next, y: cy - ((cy - y) / k) * next };
-    this.refresh();
+    this.zoomAt(this.host.clientWidth / 2, this.host.clientHeight / 2, factor);
   }
 
-  fitView(): void {
+  /** Fit the width, keep labels readable, and start a tall graph at the top. */
+  fit(): void {
+    if (!this.scene) return;
     this.userMoved = false;
-    this.fit();
-    this.refresh();
-  }
-
-  exportSvg(): string | null {
-    if (!this.svg) return null;
-    const clone = this.svg.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute("xmlns", SVG_NS);
-    clone.setAttribute("width", String(this.root.clientWidth));
-    clone.setAttribute("height", String(this.root.clientHeight));
-    const style = document.createElementNS(SVG_NS, "style");
-    style.textContent = exportStyles();
-    clone.insertBefore(style, clone.firstChild);
-    return new XMLSerializer().serializeToString(clone);
-  }
-
-  async exportPng(): Promise<Blob | null> {
-    if (this.canvas) {
-      return new Promise((resolve) => this.canvas?.toBlob(resolve, "image/png"));
-    }
-    const text = this.exportSvg();
-    if (!text) return null;
-    const image = new Image();
-    const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
-    await new Promise((resolve, reject) => {
-      image.onload = resolve;
-      image.onerror = reject;
-      image.src = url;
+    this.measured = this.host.clientWidth > 0;
+    const width = this.host.clientWidth || 800;
+    const height = this.host.clientHeight || 500;
+    const { left, right, top: upper, bottom: lower } = this.scene.bounds;
+    const byWidth = (width - GUTTER - 32) / Math.max(right - left, 1);
+    const byHeight = (height - 48) / Math.max(lower - upper, 1);
+    const readable = this.scene.dots ? 0 : Math.min(READABLE, byWidth);
+    const k = Math.min(1.1, Math.max(Math.min(byWidth, byHeight), readable));
+    const tall = (lower - upper) * k;
+    this.moveCamera({
+      k,
+      x: GUTTER + (width - GUTTER) / 2 - ((left + right) / 2) * k,
+      y: tall < height - 48 ? (height - tall) / 2 - upper * k : 24 - upper * k,
     });
-    const target = document.createElement("canvas");
-    target.width = this.root.clientWidth * 2;
-    target.height = this.root.clientHeight * 2;
-    const context = target.getContext("2d");
-    if (!context) return null;
-    context.scale(2, 2);
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, this.root.clientWidth, this.root.clientHeight);
-    context.drawImage(image, 0, 0);
-    URL.revokeObjectURL(url);
-    return new Promise((resolve) => target.toBlob(resolve, "image/png"));
   }
 
-  private reach(start: number, direction: "in" | "out"): Set<number> {
-    if (!this.data) return new Set();
-    const adjacency = new Map<number, number[]>();
-    for (const [src, dst] of this.data.evolution.edges) {
-      const [from, to] = direction === "out" ? [src, dst] : [dst, src];
-      const list = adjacency.get(from);
-      if (list) list.push(to);
-      else adjacency.set(from, [to]);
-    }
-    const seen = new Set<number>();
-    let frontier = [start];
-    while (frontier.length) {
-      const next: number[] = [];
-      for (const node of frontier) {
-        for (const neighbor of adjacency.get(node) ?? []) {
-          if (!seen.has(neighbor)) {
-            seen.add(neighbor);
-            next.push(neighbor);
-          }
-        }
-      }
-      frontier = next;
-    }
-    return seen;
+  // ---- camera ----
+
+  private moveCamera(next: { x: number; y: number; k: number }): void {
+    if (!this.scene) return;
+    const { left, right, top: upper, bottom: lower } = this.scene.bounds;
+    // Some of the graph always stays in view, so it cannot be lost.
+    const hold = (value: number, low: number, high: number, size: number, pad: number) => {
+      const a = pad - low * next.k;
+      const b = size - pad - high * next.k;
+      return Math.min(Math.max(value, Math.min(a, b)), Math.max(a, b));
+    };
+    this.camera = {
+      k: next.k,
+      x: hold(next.x, left, right, this.host.clientWidth || 800, GUTTER + 12),
+      y: hold(next.y, upper, lower, this.host.clientHeight || 500, 24),
+    };
+    this.viewport?.setAttribute(
+      "transform",
+      `translate(${this.camera.x.toFixed(2)} ${this.camera.y.toFixed(2)}) scale(${this.camera.k})`,
+    );
+    this.placeAxis();
+    this.paintSoon();
   }
 
-  private shortestPathEdges(target: number): Set<number> {
-    if (!this.data) return new Set();
-    const roots = new Set(this.data.evolution.layers[0] ?? []);
-    if (roots.has(target)) return new Set();
-    const outgoing = new Map<number, [number, number][]>();
-    this.data.evolution.edges.forEach(([src, dst], index) => {
-      const list = outgoing.get(src);
-      if (list) list.push([dst, index]);
-      else outgoing.set(src, [[dst, index]]);
+  private zoomAt(px: number, py: number, factor: number): void {
+    if (!this.scene) return;
+    this.userMoved = true;
+    const { x, y, k } = this.camera;
+    const { left, right, top: upper, bottom: lower } = this.scene.bounds;
+    const whole = Math.min(
+      this.host.clientWidth / Math.max(right - left, 1),
+      this.host.clientHeight / Math.max(lower - upper, 1),
+    );
+    const next = Math.min(3, Math.max(Math.min(whole * 0.8, 0.5), k * factor));
+    this.moveCamera({ k: next, x: px - ((px - x) / k) * next, y: py - ((py - y) / k) * next });
+  }
+
+  /** Scroll just far enough that a step's row is on screen. */
+  private keepInView(step: number): void {
+    if (!this.scene) return;
+    const { x, y, k } = this.camera;
+    const height = this.host.clientHeight;
+    const at = step * this.scene.row * k + y;
+    const pad = 20 + (CHIP_HEIGHT / 2) * k;
+    if (at > height - pad) this.moveCamera({ x, k, y: y - (at - (height - pad)) });
+    else if (at < pad) this.moveCamera({ x, k, y: y + (pad - at) });
+  }
+
+  private placeAxis(): void {
+    if (!this.axis || !this.scene) return;
+    const { y, k } = this.camera;
+    const spacing = this.scene.row * k;
+    const every = [1, 2, 5, 10, 20, 50, 100].find((n) => n * spacing >= 16) ?? 200;
+    const height = this.host.clientHeight || 500;
+    this.axis.childNodes.forEach((child, step) => {
+      const label = child as SVGTextElement;
+      const at = step * spacing + y;
+      const visible = step % every === 0 && step <= this.step && at > 6 && at < height - 4;
+      label.style.display = visible ? "" : "none";
+      if (visible) label.setAttribute("y", (at + 4).toFixed(1));
     });
-    const via = new Map<number, number>();
-    let frontier = [...roots];
-    while (frontier.length && !via.has(target)) {
-      const next: number[] = [];
-      for (const node of frontier) {
-        for (const [dst, index] of outgoing.get(node) ?? []) {
-          if (!via.has(dst) && !roots.has(dst)) {
-            via.set(dst, index);
-            next.push(dst);
-          }
-        }
-      }
-      frontier = next;
+  }
+
+  // ---- SVG ----
+
+  private buildSurface(scene: Scene): void {
+    const surface = svg("svg", { class: "graph-surface", role: "group" });
+    surface.setAttribute("aria-label", "States and the rules that connect them");
+    const viewport = svg("g");
+    const edgeLayer = svg("g");
+    const nodeLayer = svg("g");
+    this.tieLayer = svg("g");
+    for (const edge of scene.edges) {
+      const { line, head } = arrowPaths(edge.curve);
+      const slot = edge.slot >= 0 ? `rule-${edge.slot}` : "rule-other";
+      edge.element = svg(
+        "g",
+        { class: `edge ${slot}`, "data-index": edge.index },
+        svg("path", { d: line, class: "line" }),
+        svg("path", { d: head, class: "head" }),
+        svg("path", { d: line, class: "hit" }),
+      );
+      edgeLayer.append(edge.element);
     }
+    scene.nodes.forEach((node, i) => {
+      node.element = this.chip(node, scene.onlyPc, i === 0);
+      nodeLayer.append(node.element);
+    });
+    viewport.append(edgeLayer, this.tieLayer, nodeLayer);
+    this.axis = svg("g", { class: "axis", "aria-hidden": "true" });
+    scene.rows.forEach((_, step) => {
+      const label = svg("text", { x: GUTTER - 14, "text-anchor": "end" });
+      label.textContent = String(step);
+      this.axis?.append(label);
+    });
+    surface.append(viewport, this.axis);
+    this.viewport = viewport;
+    this.surface = surface;
+    this.host.append(surface);
+  }
+
+  private chip(node: NodeItem, onlyPc: boolean, first: boolean): SVGGElement {
+    const { pc, registers, width } = node;
+    const group = svg("g", {
+      class: `node${node.end ? ` end-${node.end}` : ""}`,
+      transform: `translate(${node.x} ${node.y})`,
+      tabindex: first ? 0 : -1,
+      role: "button",
+      "data-id": node.id,
+      "aria-label": `Instruction ${pc}, registers ${registers.join(", ")}`,
+    });
+    const left = -width / 2;
+    group.append(
+      svg("rect", {
+        class: "chip",
+        x: left,
+        y: -CHIP_HEIGHT / 2,
+        width,
+        height: CHIP_HEIGHT,
+        rx: 6,
+      }),
+    );
+    let center = 0;
+    if (!onlyPc) {
+      const room = String(pc).length * CHAR + 12;
+      const badge = svg("text", { class: "pc", x: left + room / 2 + 2, y: 4 });
+      badge.textContent = String(pc);
+      group.append(
+        badge,
+        svg("line", { class: "rule", x1: left + room + 1, x2: left + room + 1, y1: -7, y2: 7 }),
+      );
+      center = room / 2;
+    }
+    const label = svg("text", { class: "registers", x: center, y: 4 });
+    label.textContent = registers.join(", ");
+    group.append(label);
+    return group;
+  }
+
+  private applyStep(): void {
+    if (!this.scene) return;
+    for (const { element, layer } of [...this.scene.nodes, ...this.scene.edges]) {
+      element?.classList.toggle("later", layer > this.step);
+    }
+    this.placeAxis();
+    this.paintSoon();
+  }
+
+  private setFocus(focus: Focus | null): void {
+    this.focus = focus;
+    this.applyFocus();
+  }
+
+  private applyFocus(): void {
+    if (this.surface && this.scene) {
+      const { focus, ruleFocus } = this;
+      this.surface.classList.toggle("focusing", focus !== null && ruleFocus === null);
+      this.surface.classList.toggle("rule-focus", ruleFocus !== null);
+      for (const { element, id } of this.scene.nodes) {
+        element?.classList.toggle("on", focus?.nodes.has(id) ?? false);
+        element?.classList.toggle("selected", focus?.node === id);
+      }
+      for (const { element, index, rule } of this.scene.edges) {
+        const on = ruleFocus === null ? (focus?.edges.has(index) ?? false) : rule === ruleFocus;
+        element?.classList.toggle("on", on);
+        element?.classList.toggle("route", focus?.route.has(index) ?? false);
+      }
+    }
+    this.paintSoon();
+  }
+
+  private shortestRoute(target: number): Set<number> {
     const picked = new Set<number>();
-    let node = target;
-    while (!roots.has(node)) {
-      const index = via.get(node);
-      if (index === undefined) return new Set();
-      picked.add(index);
-      node = this.data.evolution.edges[index]?.[0] ?? node;
+    if (!this.scene) return picked;
+    const via = new Map<number, EdgeItem>();
+    const starts = new Set(this.scene.rows[0]?.map((node) => node.id));
+    let frontier = [...starts];
+    while (frontier.length && !via.has(target) && !starts.has(target)) {
+      const next: number[] = [];
+      for (const at of frontier) {
+        for (const edge of this.scene.out.get(at) ?? []) {
+          if (via.has(edge.dst.id) || starts.has(edge.dst.id)) continue;
+          via.set(edge.dst.id, edge);
+          next.push(edge.dst.id);
+        }
+      }
+      frontier = next;
     }
+    for (let edge = via.get(target); edge; edge = via.get(edge.src.id)) picked.add(edge.index);
     return picked;
   }
 
-  /** Fit to width, keep chips readable, and start at the top for tall graphs. */
-  private fit(): void {
-    if (!this.data || this.data.positions.size === 0) return;
-    this.fitUsedFallback = this.root.clientWidth === 0 || this.root.clientHeight === 0;
-    const hostWidth = this.root.clientWidth || 800;
-    const hostHeight = this.root.clientHeight || 500;
-    const { minX, maxX, minY, maxY } = this.data.bounds;
-    const width = maxX - minX + X_SCALE * 1.7;
-    const height = maxY - minY + Y_SCALE * 1.2;
-    const widthFit = (hostWidth - 24) / width;
-    const allFit = Math.min(widthFit, (hostHeight - 24) / height);
-    const k = Math.min(1.15, Math.max(allFit, Math.min(0.62, widthFit)));
-    const contentHeight = height * k;
-    this.transform = {
-      k,
-      x: hostWidth / 2 - ((maxX + minX) / 2) * k,
-      y:
-        contentHeight < hostHeight
-          ? (hostHeight - contentHeight) / 2 - (minY - Y_SCALE * 0.6) * k
-          : 36 - minY * k,
-    };
-  }
+  // ---- merging and splitting ----
 
-  /** Pan just enough that the given step's row is on screen. */
-  private keepStepVisible(step: number): void {
-    if (!this.data) return;
-    const first = this.data.evolution.layers[step]?.[0];
-    if (first === undefined) return;
-    const position = this.data.positions.get(first);
-    if (!position) return;
-    const { y, k } = this.transform;
-    const screenY = position[1] * k + y;
-    const hostHeight = this.root.clientHeight;
-    const margin = CHIP_HEIGHT * k + 28;
-    if (screenY > hostHeight - margin) {
-      this.transform = { ...this.transform, y: y - (screenY - (hostHeight - margin)) };
-    } else if (screenY < margin) {
-      this.transform = { ...this.transform, y: y + (margin - screenY) };
+  private morph(
+    before: Scene,
+    beforeSurface: SVGSVGElement,
+    beforeCamera: { x: number; y: number; k: number },
+    scene: Scene,
+  ): void {
+    const surface = this.surface;
+    if (!surface) return;
+    const merging = before.nodes.length > scene.nodes.length;
+    const spot = new Map<string, NodeItem>();
+    for (const node of merging ? scene.nodes : before.nodes) {
+      if (!spot.has(node.key)) spot.set(node.key, node);
     }
-  }
-
-  private nodeVisible(node: number): boolean {
-    return (this.data?.layerOf.get(node) ?? 0) <= this.visibleStep;
-  }
-
-  rebuild(): void {
-    this.root.querySelector(".graph-surface")?.remove();
-    this.svg = null;
-    this.canvas = null;
-    if (!this.data) return;
-    if (this.data.evolution.nodes.length > CANVAS_THRESHOLD) {
-      this.buildCanvas();
-    } else {
-      this.buildSvg();
-    }
-    this.refresh();
-  }
-
-  private edgePath(from: [number, number], to: [number, number], src: number, dst: number): string {
-    const x1 = from[0];
-    const y1 = from[1] + CHIP_HEIGHT / 2;
-    const x2 = to[0];
-    const y2 = to[1] - CHIP_HEIGHT / 2;
-    if (src === dst) {
-      const [x, y] = from;
-      return `M ${x + 20} ${y - 8} C ${x + 62} ${y - 34}, ${x + 62} ${y + 34}, ${x + 20} ${y + 8}`;
-    }
-    if (y2 <= y1) {
-      const bulge = 70 + Math.abs(y1 - y2) * 0.15;
-      const ax = Math.max(x1, x2) + bulge;
-      return `M ${x1} ${y1} C ${ax} ${y1 + 40}, ${ax} ${y2 - 40}, ${x2} ${y2}`;
-    }
-    const bend = (y2 - y1) * 0.55;
-    return `M ${x1} ${y1} C ${x1} ${y1 + bend}, ${x2} ${y2 - bend}, ${x2} ${y2}`;
-  }
-
-  private buildSvg(): void {
-    if (!this.data) return;
-    const { evolution, positions, ruleSlot, bounds } = this.data;
-    const svg = document.createElementNS(SVG_NS, "svg");
-    svg.classList.add("graph-surface");
-    svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", "Multiway evolution graph");
-    const defs = document.createElementNS(SVG_NS, "defs");
-    defs.innerHTML =
-      '<marker id="ge-arrow" viewBox="0 0 10 10" refX="8.5" refY="5"' +
-      ' markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
-      '<path d="M 0 0 L 10 5 L 0 10 z" class="arrowhead"/></marker>' +
-      '<filter id="ge-glow" x="-40%" y="-60%" width="180%" height="220%">' +
-      '<feDropShadow dx="0" dy="0" stdDeviation="4" flood-color="#2a78d6" flood-opacity="0.75"/>' +
-      "</filter>";
-    svg.append(defs);
-    const viewport = document.createElementNS(SVG_NS, "g");
-    viewport.classList.add("viewport");
-
-    const bands = document.createElementNS(SVG_NS, "g");
-    bands.classList.add("bands");
-    const bandLeft = bounds.minX - X_SCALE * 0.85;
-    const bandWidth = bounds.maxX - bounds.minX + X_SCALE * 1.7;
-    evolution.layers.forEach((layer, index) => {
-      const first = layer[0];
-      const position = first === undefined ? undefined : positions.get(first);
-      if (!position) return;
-      const band = document.createElementNS(SVG_NS, "rect");
-      band.classList.add("band");
-      if (index % 2 === 1) band.classList.add("band-alt");
-      band.setAttribute("x", String(bandLeft));
-      band.setAttribute("y", String(position[1] - Y_SCALE / 2));
-      band.setAttribute("width", String(bandWidth));
-      band.setAttribute("height", String(Y_SCALE));
-      band.setAttribute("rx", "10");
-      bands.append(band);
-      const label = document.createElementNS(SVG_NS, "text");
-      label.classList.add("band-label");
-      label.textContent = `step ${index}`;
-      label.setAttribute("x", String(bandLeft + 12));
-      label.setAttribute("y", String(position[1] - Y_SCALE / 2 + 15));
-      bands.append(label);
+    // Moving states travel in their own drawing's coordinates, toward or away
+    // from the place their equal has in the other drawing.
+    const moving = merging ? before.nodes : scene.nodes;
+    const [own, other] = merging ? [beforeCamera, this.camera] : [this.camera, beforeCamera];
+    const trips = moving.flatMap((node) => {
+      const match = spot.get(node.key);
+      if (!match || !node.element) return [];
+      const x = (match.x * other.k + other.x - own.x) / own.k;
+      const y = (match.y * other.k + other.y - own.y) / own.k;
+      return [{ node, x, y }];
     });
-    viewport.append(bands);
-
-    const edgeLayer = document.createElementNS(SVG_NS, "g");
-    evolution.edges.forEach(([src, dst, rule], edgeIndex) => {
-      const from = positions.get(src);
-      const to = positions.get(dst);
-      if (!from || !to) return;
-      const group = document.createElementNS(SVG_NS, "g");
-      group.classList.add("edge");
-      const slot = ruleSlot.get(rule) ?? -1;
-      if (slot >= 0) group.classList.add(`rule-${slot}`);
-      group.dataset["src"] = String(src);
-      group.dataset["dst"] = String(dst);
-      group.dataset["idx"] = String(edgeIndex);
-      group.dataset["rule"] = rule;
-      const d = this.edgePath(from, to, src, dst);
-      const path = document.createElementNS(SVG_NS, "path");
-      path.setAttribute("d", d);
-      path.classList.add("edge-line");
-      path.setAttribute("marker-end", "url(#ge-arrow)");
-      // A wide invisible twin so a thin arrow is easy to hover.
-      const hit = document.createElementNS(SVG_NS, "path");
-      hit.setAttribute("d", d);
-      hit.classList.add("edge-hit");
-      group.append(path, hit);
-      const label = document.createElementNS(SVG_NS, "text");
-      label.textContent = rule;
-      label.classList.add("edge-label");
-      const midX = src === dst ? from[0] + 66 : (from[0] + to[0]) / 2;
-      const midY = src === dst ? from[1] + 3 : (from[1] + to[1]) / 2 + 3;
-      label.setAttribute("x", String(midX));
-      label.setAttribute("y", String(midY));
-      label.setAttribute("text-anchor", "middle");
-      group.append(label);
-      edgeLayer.append(group);
-    });
-    viewport.append(edgeLayer);
-
-    for (const [a, b] of this.branchialEdges) {
-      const from = positions.get(a);
-      const to = positions.get(b);
-      if (!from || !to) continue;
-      const line = document.createElementNS(SVG_NS, "path");
-      line.classList.add("branchial-line");
-      const top = CHIP_HEIGHT / 2;
-      const lift = 26;
-      line.setAttribute(
-        "d",
-        `M ${from[0]} ${from[1] - top} C ${from[0]} ${from[1] - top - lift}, ` +
-          `${to[0]} ${to[1] - top - lift}, ${to[0]} ${to[1] - top}`,
-      );
-      viewport.append(line);
-    }
-
-    const nodeLayer = document.createElementNS(SVG_NS, "g");
-    for (const [id, pc, registers] of evolution.nodes) {
-      const position = positions.get(id);
-      if (!position) continue;
-      const { badge, total } = chipWidth(pc, registers);
-      const [x, y] = position;
-      const left = x - total / 2;
-      const top = y - CHIP_HEIGHT / 2;
-      const group = document.createElementNS(SVG_NS, "g");
-      group.classList.add("node");
-      group.dataset["id"] = String(id);
-      group.setAttribute("tabindex", "0");
-      group.setAttribute("role", "button");
-      group.setAttribute("aria-label", `State at pc ${pc} with registers ${registers.join(", ")}`);
-      const terminalKind = evolution.terminals[String(id)];
-      if (terminalKind) group.classList.add(`terminal-${terminalKind}`);
-
-      const chip = document.createElementNS(SVG_NS, "rect");
-      chip.classList.add("chip");
-      chip.setAttribute("x", String(left));
-      chip.setAttribute("y", String(top));
-      chip.setAttribute("width", String(total));
-      chip.setAttribute("height", String(CHIP_HEIGHT));
-      chip.setAttribute("rx", "9");
-
-      const badgeRect = document.createElementNS(SVG_NS, "rect");
-      badgeRect.classList.add("badge");
-      badgeRect.setAttribute("x", String(left + 3));
-      badgeRect.setAttribute("y", String(top + 3));
-      badgeRect.setAttribute("width", String(badge - 4));
-      badgeRect.setAttribute("height", String(CHIP_HEIGHT - 6));
-      badgeRect.setAttribute("rx", "7");
-
-      const badgeText = document.createElementNS(SVG_NS, "text");
-      badgeText.classList.add("badge-text");
-      badgeText.textContent = String(pc);
-      badgeText.setAttribute("x", String(left + 1 + badge / 2));
-      badgeText.setAttribute("y", String(y + 4));
-      badgeText.setAttribute("text-anchor", "middle");
-
-      const regText = document.createElementNS(SVG_NS, "text");
-      regText.classList.add("reg-text");
-      regText.textContent = registers.join(", ");
-      regText.setAttribute("x", String(left + badge + (total - badge) / 2));
-      regText.setAttribute("y", String(y + 4));
-      regText.setAttribute("text-anchor", "middle");
-
-      group.append(chip, badgeRect, badgeText, regText);
-      const activate = () => this.select(this.selected === id ? null : id);
-      group.addEventListener("click", (event) => {
-        event.stopPropagation();
-        activate();
-      });
-      group.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          activate();
+    this.host.classList.add(merging ? "merging" : "splitting");
+    beforeSurface.classList.add("leaving");
+    surface.classList.add("arriving");
+    const started = performance.now();
+    const duration = 750;
+    let frame = 0;
+    const finish = () => {
+      cancelAnimationFrame(frame);
+      beforeSurface.remove();
+      surface.classList.remove("arriving");
+      this.host.classList.remove("merging", "splitting");
+      if (!merging) {
+        for (const { node } of trips) {
+          node.element?.setAttribute("transform", `translate(${node.x} ${node.y})`);
         }
-      });
-      nodeLayer.append(group);
-    }
-    viewport.append(nodeLayer);
-
-    svg.append(viewport);
-    svg.addEventListener("click", () => this.select(null));
-    svg.addEventListener("mouseover", (event) => {
-      const target = event.target as Element;
-      const node = target.closest("g.node");
-      if (node instanceof SVGGElement) {
-        const id = Number(node.dataset["id"]);
-        this.markAdjacent(id);
-        this.onHover({ kind: "node", id }, event);
-        return;
       }
-      const edge = target.closest("g.edge");
-      if (edge instanceof SVGGElement) {
-        this.onHover({ kind: "edge", index: Number(edge.dataset["idx"]) }, event);
+      this.stopMorph = null;
+    };
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - started) / duration);
+      const eased = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+      const away = merging ? eased : 1 - eased;
+      for (const { node, x, y } of trips) {
+        const at = `translate(${node.x + (x - node.x) * away} ${node.y + (y - node.y) * away})`;
+        node.element?.setAttribute("transform", at);
       }
-    });
-    svg.addEventListener("mouseout", (event) => {
-      const from = (event.target as Element).closest("g.node, g.edge");
-      const related = event.relatedTarget as Element | null;
-      const to = related?.closest?.("g.node, g.edge") ?? null;
-      if (from && from !== to) {
-        this.markAdjacent(null);
-        this.onHover(null, event);
-      }
-    });
-    this.root.append(svg);
-    this.svg = svg;
+      if (t < 1) frame = requestAnimationFrame(tick);
+      else finish();
+    };
+    this.stopMorph = finish;
+    frame = requestAnimationFrame(tick);
+    // A hidden tab gets no frames; do not leave the old drawing behind.
+    window.setTimeout(() => this.stopMorph === finish && finish(), duration + 400);
   }
 
-  /** Brighten the arrows into and out of the hovered chip. */
-  private markAdjacent(id: number | null): void {
-    if (!this.svg) return;
-    for (const edge of this.svg.querySelectorAll("g.edge.adjacent")) {
-      edge.classList.remove("adjacent");
-    }
-    if (id === null) return;
-    const selector = `g.edge[data-src="${id}"], g.edge[data-dst="${id}"]`;
-    for (const edge of this.svg.querySelectorAll(selector)) edge.classList.add("adjacent");
-  }
+  // ---- canvas ----
 
   private buildCanvas(): void {
     const canvas = document.createElement("canvas");
-    canvas.classList.add("graph-surface");
-    canvas.width = this.root.clientWidth * devicePixelRatio;
-    canvas.height = this.root.clientHeight * devicePixelRatio;
-    canvas.style.width = "100%";
-    canvas.style.height = "100%";
-    canvas.title =
-      "Large graph: rendered on a canvas without labels. Below " +
-      `${CANVAS_THRESHOLD} nodes the view switches to interactive SVG.`;
-    this.root.append(canvas);
+    canvas.className = "graph-surface";
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", "The states drawn as dots, too many to label");
     this.canvas = canvas;
+    this.viewport = null;
+    this.axis = null;
+    this.tieLayer = null;
+    this.host.append(canvas);
   }
 
-  refresh(): void {
-    if (this.canvas) {
-      this.paintCanvas();
-      return;
-    }
-    if (!this.svg || !this.data) return;
-    const viewport = this.svg.querySelector(".viewport");
-    if (!(viewport instanceof SVGGElement)) return;
-    const { x, y, k } = this.transform;
-    viewport.setAttribute("transform", `translate(${x}, ${y}) scale(${k})`);
-    this.svg.classList.toggle("labels-hidden", k < LABEL_ZOOM);
-    const focusing = this.focusRule !== null;
-    this.svg.classList.toggle("rule-focus", focusing);
-    const dimming = this.selected !== null;
-    for (const element of viewport.querySelectorAll<SVGGElement>("g.node")) {
-      const id = Number(element.dataset["id"]);
-      element.classList.toggle("hidden", !this.nodeVisible(id));
-      element.classList.toggle("selected", id === this.selected);
-      element.classList.toggle("ancestor", this.ancestors.has(id));
-      element.classList.toggle("descendant", this.descendants.has(id) && id !== this.selected);
-      element.classList.toggle(
-        "dimmed",
-        dimming && id !== this.selected && !this.ancestors.has(id) && !this.descendants.has(id),
-      );
-    }
-    for (const element of viewport.querySelectorAll<SVGGElement>("g.edge")) {
-      const src = Number(element.dataset["src"]);
-      const dst = Number(element.dataset["dst"]);
-      const index = Number(element.dataset["idx"]);
-      element.classList.toggle("hidden", !this.nodeVisible(src) || !this.nodeVisible(dst));
-      const related =
-        !dimming ||
-        ((this.ancestors.has(src) || src === this.selected) &&
-          (this.ancestors.has(dst) || dst === this.selected)) ||
-        ((this.descendants.has(dst) || dst === this.selected) &&
-          (this.descendants.has(src) || src === this.selected));
-      element.classList.toggle("dimmed", dimming && !related);
-      element.classList.toggle("pathline", this.pathEdges.has(index));
-      element.classList.toggle(
-        "focus-rule",
-        focusing && element.dataset["rule"] === this.focusRule,
-      );
-    }
+  private paintSoon(): void {
+    if (!this.canvas || this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.paint();
+    });
   }
 
-  private paintCanvas(): void {
-    if (!this.canvas || !this.data) return;
-    const context = this.canvas.getContext("2d");
-    if (!context) return;
-    const styles = getComputedStyle(this.root);
-    const edgeColor = styles.getPropertyValue("--edge").trim() || "#888";
-    const nodeColor = styles.getPropertyValue("--accent").trim() || "#4a90d9";
-    context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-    context.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    const { x, y, k } = this.transform;
-    context.translate(x, y);
-    context.scale(k, k);
-    context.strokeStyle = edgeColor;
-    context.globalAlpha = 0.5;
-    context.lineWidth = 1;
-    context.beginPath();
-    for (const [src, dst] of this.data.evolution.edges) {
-      if (!this.nodeVisible(src) || !this.nodeVisible(dst)) continue;
-      const from = this.data.positions.get(src);
-      const to = this.data.positions.get(dst);
-      if (!from || !to) continue;
-      context.moveTo(from[0], from[1]);
-      context.lineTo(to[0], to[1]);
+  private paint(): void {
+    const { canvas, scene } = this;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !scene || !context) return;
+    const ratio = window.devicePixelRatio || 1;
+    const [width, height] = [this.host.clientWidth, this.host.clientHeight];
+    if (canvas.width !== Math.round(width * ratio)) canvas.width = Math.round(width * ratio);
+    if (canvas.height !== Math.round(height * ratio)) canvas.height = Math.round(height * ratio);
+    const styles = getComputedStyle(this.host);
+    const color = (name: string) => styles.getPropertyValue(name).trim();
+    const { x, y, k } = this.camera;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    const shown = (at: number) => at <= this.step;
+    const lit = (on: boolean) => (this.focus || this.ruleFocus ? on : true);
+
+    context.lineWidth = Math.max(0.5, Math.min(1.2, k));
+    for (let slot = -1; slot < RULE_SLOTS; slot += 1) {
+      for (const on of [false, true]) {
+        context.beginPath();
+        for (const edge of scene.edges) {
+          if (edge.slot !== slot || !shown(edge.layer)) continue;
+          const wanted = this.ruleFocus
+            ? edge.rule === this.ruleFocus
+            : (this.focus?.edges.has(edge.index) ?? true);
+          if (wanted !== on) continue;
+          context.moveTo(edge.src.x * k + x, edge.src.y * k + y);
+          context.lineTo(edge.dst.x * k + x, edge.dst.y * k + y);
+        }
+        context.strokeStyle = color(slot < 0 ? "--rule-other" : `--rule-${slot}`);
+        context.globalAlpha = on ? 0.7 : 0.06;
+        context.stroke();
+      }
     }
-    context.stroke();
-    context.globalAlpha = 1;
-    context.fillStyle = nodeColor;
-    for (const [id, position] of this.data.positions) {
-      if (!this.nodeVisible(id)) continue;
+    const ink = color("--text");
+    const radius = Math.max(1, Math.min(4, 3.2 * k));
+    for (const node of scene.nodes) {
+      if (!shown(node.layer)) continue;
+      context.globalAlpha = lit(this.focus?.nodes.has(node.id) ?? true) ? 1 : 0.12;
+      const chosen = node.id === this.focus?.node;
+      const ends = node.end === "halt" || node.end === "stuck";
       context.beginPath();
-      context.arc(position[0], position[1], 3.4, 0, Math.PI * 2);
+      const size = chosen ? radius * 2 : ends ? radius * 1.35 : radius;
+      context.arc(node.x * k + x, node.y * k + y, size, 0, Math.PI * 2);
+      context.fillStyle = chosen ? color("--accent") : ink;
       context.fill();
     }
+    context.globalAlpha = 1;
+    context.fillStyle = color("--muted");
+    context.font = "11px MRM Mono, Menlo, monospace";
+    context.textAlign = "right";
+    const spacing = scene.row * k;
+    const every = [1, 2, 5, 10, 20, 50, 100].find((n) => n * spacing >= 16) ?? 200;
+    for (let step = 0; step < scene.rows.length; step += every) {
+      if (shown(step)) context.fillText(String(step), GUTTER - 14, step * spacing + y + 4);
+    }
   }
 
-  private attachPanZoom(): void {
+  private nearest(px: number, py: number): NodeItem | null {
+    if (!this.scene) return null;
+    const { x, y, k } = this.camera;
+    let best: NodeItem | null = null;
+    let distance = 12 ** 2;
+    for (const node of this.scene.nodes) {
+      if (node.layer > this.step) continue;
+      const d = (node.x * k + x - px) ** 2 + (node.y * k + y - py) ** 2;
+      if (d < distance) [best, distance] = [node, d];
+    }
+    return best;
+  }
+
+  // ---- input ----
+
+  private attachPointer(): void {
+    const { host } = this;
+    const down = new Map<number, Point>();
+    let origin: Point = [0, 0];
     let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    this.root.addEventListener("pointerdown", (event) => {
-      this.userMoved = true;
-      dragging = true;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      this.root.setPointerCapture(event.pointerId);
+    /** Set after a drag, so letting go is not also a click. */
+    let swallowClick = false;
+    const local = (event: MouseEvent): Point => {
+      const box = host.getBoundingClientRect();
+      return [event.clientX - box.left, event.clientY - box.top];
+    };
+
+    host.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      swallowClick = false;
+      down.set(event.pointerId, local(event));
+      origin = local(event);
     });
-    this.root.addEventListener("pointermove", (event) => {
-      if (!dragging) return;
-      this.transform.x += event.clientX - lastX;
-      this.transform.y += event.clientY - lastY;
-      lastX = event.clientX;
-      lastY = event.clientY;
-      this.refresh();
+    host.addEventListener("pointermove", (event) => {
+      const last = down.get(event.pointerId);
+      if (!last) return;
+      const now = local(event);
+      // Capturing the pointer on press would send the click to the host
+      // instead of the chip, so wait until this is clearly a drag.
+      if (!dragging && Math.hypot(now[0] - origin[0], now[1] - origin[1]) < 5) return;
+      if (!dragging) {
+        dragging = true;
+        this.userMoved = true;
+        host.classList.add("dragging");
+        host.setPointerCapture(event.pointerId);
+        this.onHover(null, 0, 0);
+      }
+      const others = [...down].filter(([id]) => id !== event.pointerId);
+      const other = others[0]?.[1];
+      const { x, y, k } = this.camera;
+      if (other) {
+        const was = Math.hypot(last[0] - other[0], last[1] - other[1]);
+        const is = Math.hypot(now[0] - other[0], now[1] - other[1]);
+        if (was > 0) this.zoomAt((now[0] + other[0]) / 2, (now[1] + other[1]) / 2, is / was);
+      } else {
+        this.moveCamera({ k, x: x + now[0] - last[0], y: y + now[1] - last[1] });
+      }
+      down.set(event.pointerId, now);
     });
-    this.root.addEventListener("pointerup", () => {
+    const release = (event: PointerEvent) => {
+      if (!down.delete(event.pointerId) || down.size) return;
+      swallowClick = dragging;
       dragging = false;
+      host.classList.remove("dragging");
+    };
+    host.addEventListener("pointerup", release);
+    host.addEventListener("pointercancel", release);
+
+    host.addEventListener("click", (event) => {
+      if (swallowClick) {
+        swallowClick = false;
+        return;
+      }
+      const hit = this.canvas
+        ? this.nearest(...local(event))?.id
+        : Number((event.target as Element).closest<SVGGElement>("g.node")?.dataset["id"]);
+      if (!hit) this.select(null);
+      else this.select(this.selectedNode === hit ? null : hit);
     });
-    this.root.addEventListener(
+
+    host.addEventListener(
       "wheel",
       (event) => {
+        const zooming = event.ctrlKey || event.metaKey;
+        if (this.embedded && !zooming) return;
         event.preventDefault();
         this.userMoved = true;
-        const factor = Math.exp(-event.deltaY * 0.0015);
-        const rect = this.root.getBoundingClientRect();
-        const px = event.clientX - rect.left;
-        const py = event.clientY - rect.top;
-        const { x, y, k } = this.transform;
-        const next = Math.min(6, Math.max(0.05, k * factor));
-        this.transform = {
-          k: next,
-          x: px - ((px - x) / k) * next,
-          y: py - ((py - y) / k) * next,
-        };
-        this.refresh();
+        this.onHover(null, 0, 0);
+        if (zooming) {
+          this.zoomAt(...local(event), Math.exp(-event.deltaY * (event.deltaMode ? 0.05 : 0.008)));
+          return;
+        }
+        const scale = event.deltaMode ? 24 : 1;
+        const { x, y, k } = this.camera;
+        this.moveCamera({ k, x: x - event.deltaX * scale, y: y - event.deltaY * scale });
       },
       { passive: false },
     );
-  }
-}
 
-/** Styles inlined into exported SVGs so they look right outside the page. */
-function exportStyles(): string {
-  return [
-    ".band { fill: #f1f1ee; } .band-alt { fill: #e9e9e5; }",
-    ".band-label { font: 10px sans-serif; fill: #8a8984; }",
-    ".chip { fill: #e8f1fc; stroke: #2a78d6; stroke-width: 1.2; }",
-    ".badge { fill: #2a78d6; } .badge-text { font: 600 11px monospace; fill: #fff; }",
-    ".reg-text { font: 11px monospace; fill: #111; }",
-    ".terminal-halt .chip, .terminal-stuck .chip { fill: #fcecc8; stroke: #b97f00; }",
-    ".terminal-halt .badge, .terminal-stuck .badge { fill: #b97f00; }",
-    ".edge-line { fill: none; stroke: #9a9994; stroke-width: 1.3; }",
-    ".edge-hit { fill: none; stroke: none; }",
-    ".arrowhead { fill: #9a9994; }",
-    ".rule-0 .edge-line { stroke: #2a78d6; } .rule-1 .edge-line { stroke: #eb6834; }",
-    ".rule-2 .edge-line { stroke: #1baf7a; } .rule-3 .edge-line { stroke: #c98500; }",
-    ".rule-4 .edge-line { stroke: #d55181; } .rule-5 .edge-line { stroke: #008300; }",
-    ".rule-6 .edge-line { stroke: #4a3aa7; } .rule-7 .edge-line { stroke: #e34948; }",
-    ".edge-label { font: 9.5px monospace; fill: #555; paint-order: stroke; stroke: #fff; stroke-width: 3px; }",
-    ".branchial-line { fill: none; stroke: #4a3aa7; stroke-width: 1.6; stroke-dasharray: 5 4; }",
-    ".hidden { display: none; } .dimmed { opacity: 0.15; }",
-  ].join("\n");
+    host.addEventListener("mouseover", (event) => {
+      if (this.canvas || dragging) return;
+      const node = (event.target as Element).closest<SVGGElement>("g.node");
+      const edge = (event.target as Element).closest<SVGGElement>("g.edge");
+      const { clientX, clientY } = event;
+      this.markTouching(node ? Number(node.dataset["id"]) : null);
+      if (node) this.onHover({ kind: "node", id: Number(node.dataset["id"]) }, clientX, clientY);
+      else if (edge) {
+        this.onHover({ kind: "edge", index: Number(edge.dataset["index"]) }, clientX, clientY);
+      } else this.onHover(null, 0, 0);
+    });
+    host.addEventListener("mousemove", (event) => {
+      if (!this.canvas || dragging) return;
+      const node = this.nearest(...local(event));
+      host.classList.toggle("pointing", node !== null);
+      this.onHover(node && { kind: "node", id: node.id }, event.clientX, event.clientY);
+    });
+    host.addEventListener("mouseleave", () => {
+      this.markTouching(null);
+      this.onHover(null, 0, 0);
+    });
+  }
+
+  /** Thicken the arrows into and out of the chip under the pointer. */
+  private markTouching(id: number | null): void {
+    if (!this.surface || !this.scene) return;
+    for (const edge of this.surface.querySelectorAll(".edge.touching")) {
+      edge.classList.remove("touching");
+    }
+    if (id === null) return;
+    for (const edge of [...(this.scene.out.get(id) ?? []), ...(this.scene.into.get(id) ?? [])]) {
+      edge.element?.classList.add("touching");
+    }
+  }
+
+  private attachKeys(): void {
+    this.host.addEventListener("keydown", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === "+" || event.key === "=") this.zoomBy(1.25);
+      else if (event.key === "-") this.zoomBy(0.8);
+      else if (event.key === "0") this.fit();
+      else if (!this.walk(event)) return;
+      event.preventDefault();
+    });
+  }
+
+  /** Arrow keys on a chip move to a parent, a child, or a neighbor. */
+  private walk(event: KeyboardEvent): boolean {
+    const id = Number((event.target as Element).closest<SVGGElement>("g.node")?.dataset["id"]);
+    const node = this.scene?.byId.get(id);
+    if (!node || !this.scene) return false;
+    if (event.key === "Enter" || event.key === " ") {
+      this.select(this.selectedNode === id ? null : id);
+      return true;
+    }
+    const row = this.scene.rows[node.layer] ?? [];
+    const place = row.indexOf(node);
+    const visible = (n: NodeItem | undefined) => (n && n.layer <= this.step ? n : undefined);
+    const next: Record<string, NodeItem | undefined> = {
+      ArrowDown: this.scene.out.get(id)?.find((e) => visible(e.dst) && e.dst.layer > node.layer)?.dst,
+      ArrowUp: this.scene.into.get(id)?.find((e) => e.src.layer < node.layer)?.src,
+      ArrowLeft: row[place - 1],
+      ArrowRight: row[place + 1],
+    };
+    if (!(event.key in next)) return false;
+    const target = next[event.key];
+    if (target?.element) {
+      node.element?.setAttribute("tabindex", "-1");
+      target.element.setAttribute("tabindex", "0");
+      target.element.focus({ preventScroll: true });
+      this.keepInView(target.layer);
+    }
+    return true;
+  }
 }

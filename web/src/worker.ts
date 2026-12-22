@@ -1,6 +1,6 @@
-/** The engine worker: loads Pyodide, installs the mrm wheel, and answers
- * run/branchial requests. All mathematics happens in Python (mrm.web builds
- * every payload); this file only moves JSON strings around. */
+/** The engine worker: loads Pyodide, installs the mrm wheel, and passes calls
+ * to one Python `Session`. All mathematics happens there; this file only
+ * moves JSON strings around. */
 
 import type { WorkerRequest, WorkerResponse } from "./types.js";
 
@@ -14,51 +14,33 @@ const ctx = self as unknown as {
 const GLUE = `
 import json
 
-from mrm import web
+from mrm.web import Session
 
-LAST = None
+SESSION = Session()
 
-def mrm_run(doc_text, params_text):
-    global LAST
-    payload, ev = web.run(doc_text, params_text)
-    if ev is not None:
-        LAST = ev
-    return json.dumps(payload)
-
-def mrm_branchial(step):
-    return json.dumps(web.branchial(LAST, step))
-
-def mrm_wl():
-    return json.dumps(web.wolfram_text(LAST))
+def mrm_call(name, args_text):
+    return json.dumps(SESSION.call(name, json.loads(args_text)))
 `;
-
-interface PyProxy {
-  (...args: unknown[]): unknown;
-}
 
 interface Pyodide {
   loadPackage(url: string): Promise<void>;
   runPython(code: string): unknown;
-  globals: { get(name: string): PyProxy };
+  globals: { get(name: string): (...args: unknown[]) => unknown };
 }
 
-let runFn: PyProxy | null = null;
-let branchialFn: PyProxy | null = null;
-let wlFn: PyProxy | null = null;
+let call: ((...args: unknown[]) => unknown) | null = null;
 
 async function init(wheelUrl: string): Promise<void> {
-  ctx.postMessage({ type: "status", stage: "loading-pyodide" });
+  ctx.postMessage({ type: "stage", stage: "loading-pyodide" });
   const module = (await import(PYODIDE_INDEX + "pyodide.mjs")) as {
     loadPyodide(options: { indexURL: string }): Promise<Pyodide>;
   };
   const pyodide = await module.loadPyodide({ indexURL: PYODIDE_INDEX });
-  ctx.postMessage({ type: "status", stage: "loading-engine" });
+  ctx.postMessage({ type: "stage", stage: "loading-engine" });
   await pyodide.loadPackage(wheelUrl);
   pyodide.runPython(GLUE);
-  runFn = pyodide.globals.get("mrm_run");
-  branchialFn = pyodide.globals.get("mrm_branchial");
-  wlFn = pyodide.globals.get("mrm_wl");
-  ctx.postMessage({ type: "status", stage: "ready" });
+  call = pyodide.globals.get("mrm_call");
+  ctx.postMessage({ type: "stage", stage: "ready" });
 }
 
 ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
@@ -67,23 +49,15 @@ ctx.onmessage = (event: MessageEvent<WorkerRequest>) => {
     try {
       if (message.type === "init") {
         await init(message.wheelUrl);
-      } else if (message.type === "run") {
-        if (!runFn) throw new Error("engine is not ready yet");
-        const payload = runFn(message.doc, message.params) as string;
-        ctx.postMessage({ type: "result", id: message.id, payload });
-      } else if (message.type === "branchial") {
-        if (!branchialFn) throw new Error("engine is not ready yet");
-        const payload = branchialFn(message.step) as string;
-        ctx.postMessage({ type: "result", id: message.id, payload });
-      } else if (message.type === "wl") {
-        if (!wlFn) throw new Error("engine is not ready yet");
-        const payload = wlFn() as string;
+      } else {
+        if (!call) throw new Error("the engine is not ready yet");
+        const payload = call(message.name, message.args) as string;
         ctx.postMessage({ type: "result", id: message.id, payload });
       }
     } catch (error) {
       ctx.postMessage({
         type: "error",
-        id: "id" in message ? message.id : null,
+        id: message.type === "call" ? message.id : null,
         message: error instanceof Error ? error.message : String(error),
       });
     }

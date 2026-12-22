@@ -1,6 +1,6 @@
 """JSON glue between the engine and the explorer page.
 
-The browser worker and the site build both call `run`, so the run that the
+The browser worker holds one `Session` and the site build uses the same `run`, so the run that the
 build stores for a preset is the same payload the page gets from the engine
 once it has loaded. That lets the page draw a preset the moment it opens and
 swap the live engine in underneath without the picture changing.
@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import json
 import random
+from collections.abc import Callable
 from typing import Any
 
 from .analysis import (
     ProbabilityTable,
     absorption_time_distribution,
     path_frontiers,
+    probability_profile,
     table_from_counts,
 )
 from .builders import random_program
@@ -32,7 +34,13 @@ from .counting import (
 )
 from .evolve import Evolution, evolve
 from .export import to_wl
-from .figures import circle_plot_svg, rule_plot_svg
+from .figures import (
+    circle_plot_svg,
+    evolution_svg,
+    probability_plot_svg,
+    rule_plot_svg,
+    share_card_svg,
+)
 from .graph import branchial_graph
 from .layout import layered_layout
 from .machine import Config, complexity, machine_from_wfr
@@ -227,29 +235,81 @@ def _sample_paths(ev: Evolution) -> dict[str, Any]:
     return {"of": None, "paths": paths}
 
 
-def branchial(ev: Evolution | None, step: int) -> dict[str, Any]:
-    """Branchial ties at ``step`` as ``[a, b]`` pairs, empty when there are none."""
-    if ev is None:
-        return {"ok": False, "edges": []}
-    try:
-        graph = branchial_graph(ev, int(step))
-    except ValueError:
-        return {"ok": True, "edges": []}
-    return {"ok": True, "edges": [[a, b] for a, b, _ in graph.edges]}
+class Session:
+    """The engine as the page sees it: named calls, with the last run remembered.
 
+    `call` never raises. Anything that goes wrong comes back as
+    ``{"ok": False, "problems": [...]}`` so the page can say so.
+    """
 
-def wolfram_text(ev: Evolution | None) -> dict[str, Any]:
-    """The evolution as a Wolfram Language association, for the WL export."""
-    if ev is None:
-        return {"ok": False, "text": ""}
-    return {"ok": True, "text": to_wl(ev)}
+    def __init__(self) -> None:
+        self.ev: Evolution | None = None
+        self.payload: dict[str, Any] = {}
 
+    def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        actions: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+            "run": self._run,
+            "branchial": self._branchial,
+            "export": self._export,
+            "card": self._card,
+            "random": lambda a: {"ok": True, **random_machine(int(a["seed"]))},
+        }
+        try:
+            return actions[name](args)
+        except Exception as exc:
+            return {"ok": False, "problems": [str(exc) or type(exc).__name__]}
 
-def json_text(ev: Evolution | None) -> dict[str, Any]:
-    """The evolution document with exact integers, for the JSON export."""
-    if ev is None:
-        return {"ok": False, "text": ""}
-    return {"ok": True, "text": dumps(evolution_to_json(ev))}
+    def _run(self, args: dict[str, Any]) -> dict[str, Any]:
+        payload, ev = run(args["doc"], json.dumps(args["params"]))
+        if ev is not None:
+            self.ev, self.payload = ev, payload
+        return payload
+
+    def _current(self) -> Evolution:
+        if self.ev is None:
+            raise ValueError("nothing has been run yet")
+        return self.ev
+
+    def _branchial(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Ties at one step as ``[a, b]`` pairs, empty past the last step."""
+        ev, step = self._current(), int(args["step"])
+        if not 0 <= step < len(ev.layers):
+            return {"ok": True, "edges": []}
+        return {"ok": True, "edges": [[a, b] for a, b, _ in branchial_graph(ev, step).edges]}
+
+    def _export(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The run as text: ``json``, ``wl``, ``graph`` or ``registers`` (SVG)."""
+        ev, kind = self._current(), args["kind"]
+        if kind == "json":
+            text = dumps(evolution_to_json(ev))
+        elif kind == "wl":
+            text = to_wl(ev)
+        elif kind == "graph":
+            text = evolution_svg(ev, upto=args.get("step"))
+        else:
+            text = probability_plot_svg(self.tables(ev, MAX_PROFILE_ROWS))
+        return {"ok": True, "text": text}
+
+    def _card(self, args: dict[str, Any]) -> dict[str, Any]:
+        """The picture that goes with a shared link, as SVG."""
+        ev, lead = self._current(), self.payload["headline"]
+        svg = share_card_svg(
+            ev,
+            self.tables(ev, 45),
+            name=args["name"],
+            lead=lead["lead"],
+            tail=lead["tail"],
+            link=args["link"],
+            view=args.get("view", "graph"),
+        )
+        return {"ok": True, "text": svg}
+
+    @staticmethod
+    def tables(ev: Evolution, rows: int) -> list[ProbabilityTable]:
+        """The probability plot's data for the steps drawn, up to ``rows``."""
+        starts = [ev.nodes[n] for n in ev.layers[0]]
+        depth = min(max(len(ev.layers) - 1, 0), rows)
+        return probability_profile(ev.machine, starts, depth, MAX_PROFILE_VALUE)
 
 
 def random_machine(seed: int) -> dict[str, Any]:

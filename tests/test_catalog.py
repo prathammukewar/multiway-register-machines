@@ -72,6 +72,12 @@ def test_headlines(name, sentence):
     assert f"{head['lead']} {head['tail']}" == sentence
 
 
+@pytest.mark.parametrize("name", ["fibonacci", "grid_paths"])
+def test_hooks_quote_the_real_numbers(name):
+    head, ev = outcome(name)
+    assert BY_ID[name].hook == f"{head['lead']}, {len(ev.nodes)} states"
+
+
 class TestSuggestions:
     def test_fibonacci_at_30(self):
         head, ev = outcome("fibonacci", registers=[30])

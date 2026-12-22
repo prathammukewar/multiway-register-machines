@@ -1,5 +1,6 @@
-/** Shared document and protocol types. Mirrors docs/machine.schema.json and
- * docs/evolution.schema.json; the Python engine is the source of truth. */
+/** Shared document and protocol types. Machine documents follow
+ * docs/machine.schema.json; run payloads come from `mrm.web`, where every
+ * count arrives as text because path counts outgrow JavaScript numbers. */
 
 export interface ConditionJson {
   reg: number;
@@ -40,74 +41,100 @@ export interface RunParams {
   analyze: boolean;
 }
 
+export type EndKind = "halt" | "stuck" | "cutoff";
+
 export interface EvolutionJson {
-  schema: string;
   machine: MachineDoc;
-  parameters: {
-    mode: "states" | "tree";
-    max_steps: number;
-    max_states: number;
-    max_frontier: number;
-    initial: [number, number[]][];
-  };
+  parameters: { mode: "states" | "tree"; max_steps: number };
   nodes: [number, number, number[]][];
   edges: [number, number, string][];
   layers: number[][];
-  terminals: Record<string, "halt" | "stuck" | "cutoff">;
-  path_counts: Record<string, number | "infinite">;
+  terminals: Record<string, EndKind>;
+  path_counts: Record<string, string>;
   growth_series: number[];
   truncated: boolean;
-  truncation_reason: string | null;
+  truncation_reason: "max_steps" | "max_states" | "max_frontier" | null;
 }
 
-export interface AbsorptionJson {
-  terminals: Record<string, string>;
-  halting: string;
-  never_halting: string;
-  unresolved: string;
-  expected_steps: string | null;
+export interface Headline {
+  lead: string;
+  tail: string;
+  note: string;
+}
+
+/** One row per step: shares of paths at each instruction, then for each
+ * register the shares in which it is at least 1, 2, 3 and so on. */
+export type ProfileRow = [number[], number[][]];
+
+export interface SamplePath {
+  number: string | null;
+  edges: number[];
 }
 
 export interface RunOk {
   ok: true;
   evolution: EvolutionJson;
   layout: Record<string, [number, number]>;
-  absorption?: AbsorptionJson;
-  absorption_times?: { probabilities: number[]; tail: number };
-  absorption_error?: string;
-  complexity?: number;
+  headline: Headline;
+  /** Paths from the start to each state, ready to print. */
+  paths: Record<string, string>;
+  /** Paths the picture holds once each step is drawn, ready to print. */
+  routes: string[];
+  samples: { of: string | null; paths: SamplePath[] };
+  profile: { rows: ProfileRow[]; clipped_at: number | null };
+  odds?: { label: string; share: string; exact: string | null }[];
+  expected_steps?: { value: string; exact: string | null };
+  stopping_times?: number[];
+  complexity?: string;
   rule_plot?: string;
   circle_plot?: string;
 }
 
-export interface RunProblems {
+export interface Problems {
   ok: false;
   problems: string[];
 }
 
-export type RunResult = RunOk | RunProblems;
+export type RunResult = RunOk | Problems;
 
-/** Messages into the worker. */
-export type WorkerRequest =
-  | { type: "init"; wheelUrl: string }
-  | { type: "run"; id: number; doc: string; params: string }
-  | { type: "branchial"; id: number; step: number }
-  | { type: "wl"; id: number };
+export type View = "graph" | "registers" | "table";
 
-/** Messages out of the worker. */
-export type WorkerResponse =
-  | { type: "status"; stage: "loading-pyodide" | "loading-engine" | "ready" }
-  | { type: "result"; id: number; payload: string }
-  | { type: "error"; id: number | null; message: string };
+export interface Knob {
+  label: string;
+  low: number;
+  high: number;
+  register: number | null;
+}
 
-export interface PresetInfo {
+export interface CatalogEntry {
   id: string;
+  group: string;
   name: string;
   description: string;
+  try_next: string;
+  max_steps: number;
+  view: View;
+  knob: Knob | null;
+}
+
+export interface Catalog {
+  wheel: string;
+  groups: { id: string; title: string }[];
+  machines: CatalogEntry[];
 }
 
 export interface AppState {
   doc: MachineDoc;
   params: RunParams;
+  /** The catalog machine this one started from, if any. */
   preset: string | null;
 }
+
+export type WorkerRequest =
+  | { type: "init"; wheelUrl: string }
+  | { type: "call"; id: number; name: string; args: string };
+
+export type WorkerResponse =
+  | { type: "stage"; stage: "loading-pyodide" | "loading-engine" | "ready" }
+  | { type: "result"; id: number; payload: string }
+  | { type: "error"; id: number | null; message: string };

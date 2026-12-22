@@ -30,7 +30,10 @@ export class Tooltip {
       const anchor = target?.closest?.("[data-tip]");
       if (anchor && anchor === this.anchor) this.hide();
     });
-    document.addEventListener("focusin", (event) => this.onEnter(event.target, 0));
+    document.addEventListener("focusin", (event) => {
+      // Only for keyboard focus; a click has already said what it wanted.
+      if ((event.target as Element).matches(":focus-visible")) this.onEnter(event.target, 0);
+    });
     document.addEventListener("focusout", () => {
       if (!this.pinnedToPointer) this.hide();
     });
